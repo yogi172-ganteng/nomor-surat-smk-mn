@@ -38,6 +38,7 @@ import {
   loadLocalJenis,
   saveLocalJenis,
   loadLocalSurat,
+  saveLocalSurat,
   loadLocalStaf,
   saveLocalStaf,
   simulatePostgresInsertSurat,
@@ -706,7 +707,7 @@ export default function App() {
             const sList = loadLocalSurat().map((s) =>
               s.kode_jenis === oldKode ? { ...s, kode_jenis: newKode } : s
             );
-            localStorage.setItem('smk_mn_surat_keluar', JSON.stringify(sList));
+            saveLocalSurat(sList);
           }
         } else {
           if (list.some((j) => j.kode.toLowerCase() === formKode.trim().toLowerCase())) {
@@ -810,7 +811,7 @@ export default function App() {
         const updated = loadLocalSurat().map((s) =>
           s.id === editingLinkRow.id ? { ...s, file_arsip_path: cleanUrl } : s
         );
-        localStorage.setItem('smk_mn_surat_keluar', JSON.stringify(updated));
+        saveLocalSurat(updated);
       }
       setEditingLinkRow(null);
       setDriveLinkInput('');
