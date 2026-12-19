@@ -22,8 +22,6 @@ const INITIAL_STAF = [
   },
 ];
 
-const ROMAWI = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
-
 const localBinaryTemplates = new Map();
 
 export function setLocalTemplateBinary(kode, arrayBuffer) {
