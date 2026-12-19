@@ -10,7 +10,8 @@
 | Normalisasi link `wa.me` (`08...` → `62...`), tanggal lokal WITA (`getLocalTodayDate`), paginasi `surat_keluar`, dan trigger rate-limit `permohonan_surat` | Terkunci (rilis terbaru) | `npm test` |
 
 ## Status Terakhir (Production `origin/main`)
-- **Rilis terbaru** (2026-12-19) — Perbaikan hasil `/ponytail-review`: tempel-lepas elemen `<a>` pada `triggerDownload()` di `docxEngine.js` agar aman di Firefox/Safari, dan hapus konstanta mati `ROMAWI` di `localSimulator.js`.
+- **Rilis terbaru** (2026-12-19) — Tambah penjaga `null` pada hasil `computeNomorSurat()` di `simulatePostgresInsertSurat()` (`localSimulator.js`) sesuai Nice to Have `/ponytail-review`.
+- **`fe3adbd`** (2026-12-19) — Perbaikan hasil `/ponytail-review`: tempel-lepas elemen `<a>` pada `triggerDownload()` di `docxEngine.js` dan hapus konstanta mati `ROMAWI` di `localSimulator.js`.
 - **`d10f354`** (2026-12-19) — Terapkan Nice to Have (#10–#11): uninstall `file-saver` dan gunakan `saveLocalSurat()`.
 - **`a93df7d`** (2026-12-19) — Terapkan Should Fix (#7–#9): pisah `PublicRequestPage.jsx` & `AuthScreen.jsx` dari `App.jsx`, satukan `computeNomorSurat()`, hapus dead policy `"Admin hapus surat"`, dan perluas `npm test` ke 7/7 pass.
 - **`a61a141`** (2026-12-19) — Terapkan seluruh Must Fix `/ponytail-audit` (#1–#6), plus `AGENTS.md`, `docs/*`, dan `npm test`.

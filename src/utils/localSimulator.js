@@ -78,6 +78,7 @@ export function simulatePostgresInsertSurat({ kode_jenis, tanggal_surat, perihal
     tanggalSurat: tanggal_surat,
     existingSurat: list,
   });
+  if (!computed) throw new Error('Tanggal atau kode surat tidak valid.');
 
   const newRow = {
     id: crypto.randomUUID(),
