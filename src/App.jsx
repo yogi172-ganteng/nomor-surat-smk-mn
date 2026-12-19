@@ -453,6 +453,7 @@ export default function App() {
       await client.auth.signOut();
     }
     localStorage.removeItem('smk_mn_local_user');
+    setShowConfigModal(false);
     setCurrentUser(null);
     showToast('Anda telah keluar.');
   };
@@ -1349,86 +1350,7 @@ export default function App() {
               </form>
             </>
           )}
-
-          {!isSupabaseConnected && (
-            <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-              <span>
-                Status DB:{' '}
-                <strong className={isSupabaseConnected ? 'text-emerald-600' : 'text-amber-600'}>
-                  {isSupabaseConnected
-                    ? 'Supabase Online'
-                    : hasSupabaseConfig
-                      ? 'Supabase belum terhubung'
-                      : 'Simulasi Lokal'}
-                </strong>
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowConfigModal(true)}
-                className="text-sky-600 hover:underline font-medium"
-              >
-                Atur Koneksi Supabase
-              </button>
-            </div>
-          )}
         </div>
-
-        {/* Modal Pengaturan Koneksi Supabase di Halaman Login */}
-        {showConfigModal && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-bold text-base text-slate-900">
-                  Pengaturan Koneksi Supabase
-                </h3>
-                <button
-                  onClick={() => setShowConfigModal(false)}
-                  className="text-slate-400 hover:text-slate-600"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Supabase Project URL
-                  </label>
-                  <input
-                    type="url"
-                    placeholder="https://xxxx.supabase.co"
-                    value={sbUrl}
-                    onChange={(e) => setSbUrl(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Supabase Anon Public Key
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="eyJhbGciOiJIUzI1NiIsInR5c..."
-                    value={sbAnon}
-                    onChange={(e) => setSbAnon(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
-                  />
-                </div>
-              </div>
-              <div className="flex items-center justify-end gap-2 mt-5">
-                <button
-                  onClick={() => {
-                    saveSupabaseConfig(sbUrl, sbAnon);
-                    setShowConfigModal(false);
-                    showToast('Konfigurasi Supabase disimpan!');
-                  }}
-                  className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs"
-                >
-                  Simpan & Hubungkan
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     );
   }
@@ -2432,7 +2354,7 @@ export default function App() {
       )}
 
       {/* Modal Pengaturan Koneksi Supabase */}
-      {showConfigModal && (
+      {isAdminUser && showConfigModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
             <div className="flex items-center justify-between mb-4">
