@@ -2,7 +2,8 @@
 
 ## 1. Stack & File Utama
 - Frontend: React 18, Vite 6, Tailwind CSS v4, `lucide-react`, `@supabase/supabase-js`.
-- Word generator (lazy-loaded): [docxEngine.js](../src/utils/docxEngine.js) (`pizzip`, `docxtemplater`, `file-saver`) + helper ringan [docxUtils.js](../src/utils/docxUtils.js).
+- Word generator (lazy-loaded): [documentPipeline.js](../src/utils/documentPipeline.js) → [docxEngine.js](../src/utils/docxEngine.js) (`pizzip`, `docxtemplater`) + aturan murni [letterRules.js](../src/utils/letterRules.js).
+- Persistence & Auth seam: [appAdapter.js](../src/utils/appAdapter.js) (Supabase Adapter + Local Simulation Adapter).
 - Entry UI: [App.jsx](../src/App.jsx) (rute publik memakai query string `/?form=permohonan`, bukan path route).
 - Database & RLS: [supabase_schema.sql](../supabase_schema.sql).
 

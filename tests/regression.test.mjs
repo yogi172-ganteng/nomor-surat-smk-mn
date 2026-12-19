@@ -4,11 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  buildPublicRequestPayload,
   computeNomorSurat,
+  countSuratByStaf,
+  filterAgendaSurat,
   formatTanggalIndo,
   getLocalTodayDate,
   normalizeWhatsappNumber,
-} from '../src/utils/docxUtils.js';
+  parseTemplateVarsInput,
+  resolveCreatorName,
+} from '../src/utils/letterRules.js';
 import PizZip from 'pizzip';
 import {
   extractVariablesFromDocx,
@@ -197,6 +202,66 @@ test('Document Pipeline: renders docx with fallback, sanitizes filename, and upl
   assert.ok(detectedVars.includes('nama_taruna'));
   const cachedBuf = await adapter.templates.download(spm);
   assert.ok(cachedBuf instanceof ArrayBuffer);
+});
+
+test('Letter & Agenda Rules: creator resolution, filtering, counts, vars, and public payload', () => {
+  const stafList = [
+    { id: 'u1', nama_lengkap: 'Ibu Sari' },
+    { id: 'u2', nama_lengkap: 'Pak Budi' },
+  ];
+  const suratList = [
+    {
+      id: 's1',
+      tahun: 2026,
+      kode_jenis: 'SPm',
+      nomor_surat_lengkap: '001/SPm/SMK.MN/I/XII/2026',
+      perihal: 'Izin Praktik',
+      tujuan: 'KSOP',
+      dibuat_oleh: 'u1',
+    },
+    {
+      id: 's2',
+      tahun: 2025,
+      kode_jenis: 'ST',
+      nomor_surat_lengkap: '009/ST/SMK.MN/II/V/2025',
+      perihal: 'Tugas Lomba',
+      tujuan: 'Dinas',
+      nama_pembuat: 'Pak Budi',
+    },
+  ];
+
+  assert.equal(resolveCreatorName(suratList[0], stafList), 'Ibu Sari');
+  assert.equal(resolveCreatorName({ data_variabel: { _pembuat: 'Legacy TU' } }, stafList), 'Legacy TU');
+  assert.equal(resolveCreatorName({}, stafList), 'Staf TU');
+
+  assert.equal(filterAgendaSurat(suratList, stafList, { tahun: '2026' }).length, 1);
+  assert.equal(filterAgendaSurat(suratList, stafList, { query: 'ibu sari' }).length, 1);
+  assert.equal(countSuratByStaf(stafList[0], suratList, stafList), 1);
+  assert.equal(countSuratByStaf(stafList[1], suratList, stafList), 1);
+
+  assert.deepEqual(
+    parseTemplateVarsInput(' nama_taruna, nomor_surat, nis!, tanggal_indo, jurusan '),
+    ['nama_taruna', 'nis', 'jurusan']
+  );
+
+  const nonOther = buildPublicRequestPayload({
+    nama_lengkap: ' Guru A ',
+    jabatan: ' Matematika ',
+    jenis_surat: 'Surat Tugas',
+    jenis_surat_lainnya: 'should become null',
+    keterangan: ' Detail ',
+    tanggal_dibutuhkan: '2026-12-20',
+    nomor_whatsapp: ' 081234567890 ',
+  });
+  assert.equal(nonOther.jenis_surat_lainnya, null);
+  assert.equal(nonOther.nama_lengkap, 'Guru A');
+
+  const other = buildPublicRequestPayload({
+    ...nonOther,
+    jenis_surat: 'Lainnya',
+    jenis_surat_lainnya: ' Surat Rekomendasi ',
+  });
+  assert.equal(other.jenis_surat_lainnya, 'Surat Rekomendasi');
 });
 
 test('Locked Scope: login screen never exposes Supabase status or config modal', () => {

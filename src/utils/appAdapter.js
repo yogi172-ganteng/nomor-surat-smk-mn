@@ -1,5 +1,5 @@
 import { getSupabaseClient } from './supabaseClient.js';
-import { computeNomorSurat } from './docxUtils.js';
+import { computeNomorSurat } from './letterRules.js';
 
 const INITIAL_JENIS = [
   { id: '1', kode: 'SPm', nama_jenis: 'Surat Permohonan', template_path: 'sample:SPm', variabel_template: ['nama_taruna', 'nis', 'jurusan', 'keterangan'], aktif: true },

@@ -41,11 +41,14 @@ import {
 } from './utils/documentPipeline';
 import {
   computeNomorSurat,
+  countSuratByStaf,
+  filterAgendaSurat,
   formatTanggalIndo,
   getLocalTodayDate,
   normalizeWhatsappNumber,
-  RESERVED_VARS,
-} from './utils/docxUtils';
+  parseTemplateVarsInput,
+  resolveCreatorName,
+} from './utils/letterRules';
 
 export default function App() {
   const [adapter, setAdapter] = useState(() => createAppAdapter());
@@ -330,10 +333,7 @@ export default function App() {
       return;
     }
 
-    const parsedVars = formVarsText
-      .split(',')
-      .map((s) => s.trim().replace(/[^a-zA-Z0-9_]/g, ''))
-      .filter((s) => s && !RESERVED_VARS.includes(s));
+    const parsedVars = parseTemplateVarsInput(formVarsText);
 
     try {
       await adapter.jenis.save({
@@ -410,33 +410,16 @@ export default function App() {
     }
   };
 
-  // Ambil nama pembuat untuk ditampilkan di Buku Agenda
-  const getNamaPembuatSurat = (s) => {
-    if (s.dibuat_oleh) {
-      const found = stafList.find((st) => st.id === s.dibuat_oleh);
-      if (found) return found.nama_lengkap;
-    }
-    if (s.nama_pembuat) return s.nama_pembuat;
-    if (s.data_variabel?._pembuat) return s.data_variabel._pembuat;
-    return 'Staf TU';
-  };
-
   // Filter daftar surat keluar
-  const filteredSurat = useMemo(() => {
-    return suratList.filter((s) => {
-      if (filterTahun !== 'ALL' && String(s.tahun) !== String(filterTahun)) return false;
-      if (filterJenis !== 'ALL' && s.kode_jenis !== filterJenis) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchNomor = s.nomor_surat_lengkap?.toLowerCase().includes(q);
-        const matchPerihal = s.perihal?.toLowerCase().includes(q);
-        const matchTujuan = s.tujuan?.toLowerCase().includes(q);
-        const matchPembuat = getNamaPembuatSurat(s).toLowerCase().includes(q);
-        if (!matchNomor && !matchPerihal && !matchTujuan && !matchPembuat) return false;
-      }
-      return true;
-    });
-  }, [suratList, stafList, filterTahun, filterJenis, searchQuery]);
+  const filteredSurat = useMemo(
+    () =>
+      filterAgendaSurat(suratList, stafList, {
+        tahun: filterTahun,
+        jenis: filterJenis,
+        query: searchQuery,
+      }),
+    [suratList, stafList, filterTahun, filterJenis, searchQuery]
+  );
 
   const availableYears = useMemo(() => {
     const yrs = new Set(suratList.map((s) => s.tahun));
@@ -972,7 +955,7 @@ export default function App() {
                         <td className="py-3 px-3 whitespace-nowrap">
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-medium text-xs">
                             <UserCheck className="w-3 h-3 text-sky-600" />
-                            {getNamaPembuatSurat(s)}
+                            {resolveCreatorName(s, stafList)}
                           </span>
                         </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
@@ -1275,12 +1258,7 @@ export default function App() {
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
                       {stafList.map((st) => {
-                        const countSurat = suratList.filter(
-                          (s) =>
-                            s.dibuat_oleh === st.id ||
-                            getNamaPembuatSurat(s).toLowerCase() ===
-                              st.nama_lengkap?.toLowerCase()
-                        ).length;
+                        const countSurat = countSuratByStaf(st, suratList, stafList);
                         const isMe = st.id === currentUser?.id;
 
                         return (

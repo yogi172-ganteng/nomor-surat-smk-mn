@@ -10,7 +10,8 @@
 | Normalisasi link `wa.me` (`08...` → `62...`), tanggal lokal WITA (`getLocalTodayDate`), paginasi `surat_keluar`, dan trigger rate-limit `permohonan_surat` | Terkunci (rilis terbaru) | `npm test` |
 
 ## Status Terakhir (Production `origin/main`)
-- **Rilis terbaru** (2026-12-19) — Terapkan Candidate 3 (`/improve-codebase-architecture`): perdalam [AuthScreen.jsx](../src/components/AuthScreen.jsx) menjadi *Self-Contained Auth Flow Module* (pangkas *interface* 17 → 7 props, pindahkan seluruh state & 3 handler auth dari `App.jsx`, `-87` baris di `App.jsx`) dengan guard regresi di `npm test`.
+- **Rilis terbaru** (2026-12-19) — Terapkan Candidate 4 (`/improve-codebase-architecture`): gabungkan seluruh aturan murni surat, agenda, staf, variabel template, dan permohonan publik ke [src/utils/letterRules.js](../src/utils/letterRules.js), hapus `src/utils/docxUtils.js`, perbarui [GLOSSARY.md](../GLOSSARY.md) & [docs/TECH_SPEC.md](TECH_SPEC.md), dan perluas `npm test` ke **10/10 pass**.
+- **`5a35dc8`** (2026-12-19) — Terapkan Candidate 3 (`/improve-codebase-architecture`): *Self-Contained Auth Flow Module* di [AuthScreen.jsx](../src/components/AuthScreen.jsx).
 - **`768c41b`** (2026-12-19) — Terapkan Candidate 2 (`/improve-codebase-architecture`): *Deep Document & Template Pipeline Module* di [src/utils/documentPipeline.js](../src/utils/documentPipeline.js).
 - **`6fa74fb`** (2026-12-19) — Terapkan Candidate 1 (`/improve-codebase-architecture`): *Unified Persistence & Auth Seam* di [src/utils/appAdapter.js](../src/utils/appAdapter.js).
 - **`2d7a0bf`** (2026-12-19) — Tambah penjaga `null` pada hasil `computeNomorSurat()`.

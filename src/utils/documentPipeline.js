@@ -1,4 +1,4 @@
-import { formatTanggalIndo } from './docxUtils.js';
+import { formatTanggalIndo } from './letterRules.js';
 
 async function loadDocxEngine() {
   return import('./docxEngine.js');

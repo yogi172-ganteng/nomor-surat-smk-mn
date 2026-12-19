@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { createAppAdapter } from '../utils/appAdapter';
+import { buildPublicRequestPayload } from '../utils/letterRules';
 
 const PUBLIC_REQUEST_TYPES = [
   'Surat Permohonan',
@@ -49,18 +50,7 @@ export default function PublicRequestPage({ adapter, todayStr, toast, showToast 
 
     const activeAdapter = adapter || createAppAdapter();
 
-    const payload = {
-      nama_lengkap: publicRequest.nama_lengkap.trim(),
-      jabatan: publicRequest.jabatan.trim(),
-      jenis_surat: publicRequest.jenis_surat,
-      jenis_surat_lainnya:
-        publicRequest.jenis_surat === 'Lainnya'
-          ? publicRequest.jenis_surat_lainnya.trim()
-          : null,
-      keterangan: publicRequest.keterangan.trim(),
-      tanggal_dibutuhkan: publicRequest.tanggal_dibutuhkan,
-      nomor_whatsapp: publicRequest.nomor_whatsapp.trim(),
-    };
+    const payload = buildPublicRequestPayload(publicRequest);
 
     setPublicRequestSubmitting(true);
     try {

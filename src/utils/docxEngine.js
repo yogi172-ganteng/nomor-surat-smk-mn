@@ -1,6 +1,6 @@
 import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
-import { RESERVED_VARS } from './docxUtils.js';
+import { RESERVED_VARS } from './letterRules.js';
 
 export function triggerDownload(blob, fileName) {
   const url = URL.createObjectURL(blob);
