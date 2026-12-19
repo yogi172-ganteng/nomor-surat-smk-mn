@@ -1325,7 +1325,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setAuthMode('forgot_password')}
-                    className="text-sm text-sky-600 hover:underline font-medium"
+                    className="inline-flex min-h-11 items-center text-sm text-sky-600 hover:underline font-medium"
                   >
                     Lupa password?
                   </button>
@@ -1334,7 +1334,7 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={authLoading}
-                  className="w-full flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-xs transition cursor-pointer"
+                  className="w-full min-h-11 flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-xs transition cursor-pointer"
                 >
                   <Lock className="w-4 h-4" />
                   {authLoading ? 'Memproses...' : 'Masuk ke Aplikasi'}
@@ -1405,14 +1405,14 @@ export default function App() {
             {isAdminUser && (
               <button
                 onClick={() => setShowConfigModal(true)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
+                className={`min-h-11 min-w-11 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition whitespace-nowrap ${
                   isSupabaseConnected
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
                     : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
                 }`}
                 title="Pengaturan Database Supabase (Khusus Admin)"
               >
-                <Database className="w-3.5 h-3.5" />
+                <Database className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden md:inline">
                   {isSupabaseConnected
                     ? 'Supabase'
@@ -1425,10 +1425,10 @@ export default function App() {
 
             <button
               onClick={handleLogout}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
+              className="min-h-11 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 transition cursor-pointer whitespace-nowrap"
               title="Keluar (Logout)"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span>Keluar</span>
             </button>
           </div>
@@ -1439,27 +1439,27 @@ export default function App() {
           <button
             onClick={() => setActiveTab('buat')}
             aria-current={activeTab === 'buat' ? 'page' : undefined}
-            className={`flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer ${
+            className={`min-h-11 flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer whitespace-nowrap ${
               activeTab === 'buat'
                 ? 'bg-slate-900 text-white'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <FileText className="w-4 h-4" />
+            <FileText className="w-4 h-4 shrink-0" />
             Buat Surat
           </button>
           <button
             onClick={() => setActiveTab('agenda')}
             aria-current={activeTab === 'agenda' ? 'page' : undefined}
-            className={`flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer ${
+            className={`min-h-11 flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer whitespace-nowrap ${
               activeTab === 'agenda'
                 ? 'bg-slate-900 text-white'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <BookOpen className="w-4 h-4" />
+            <BookOpen className="w-4 h-4 shrink-0" />
             Agenda
-            <span className={`text-xs ${activeTab === 'agenda' ? 'text-slate-300' : 'text-slate-400'}`}>
+            <span className={`text-xs tabular-nums ${activeTab === 'agenda' ? 'text-slate-300' : 'text-slate-400'}`}>
               {suratList.length}
             </span>
           </button>
@@ -1467,15 +1467,15 @@ export default function App() {
             <button
               onClick={() => setActiveTab('master')}
               aria-current={activeTab === 'master' ? 'page' : undefined}
-              className={`flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer ${
+              className={`min-h-11 flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer whitespace-nowrap ${
                 activeTab === 'master'
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <Settings className="w-4 h-4" />
+              <Settings className="w-4 h-4 shrink-0" />
               Jenis Surat
-              <span className={`text-xs ${activeTab === 'master' ? 'text-slate-300' : 'text-slate-400'}`}>
+              <span className={`text-xs tabular-nums ${activeTab === 'master' ? 'text-slate-300' : 'text-slate-400'}`}>
                 {jenisList.length}
               </span>
             </button>
@@ -1484,15 +1484,15 @@ export default function App() {
             <button
               onClick={() => setActiveTab('staf')}
               aria-current={activeTab === 'staf' ? 'page' : undefined}
-              className={`flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer ${
+              className={`min-h-11 flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer whitespace-nowrap ${
                 activeTab === 'staf'
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <Users className="w-4 h-4" />
+              <Users className="w-4 h-4 shrink-0" />
               Staf
-              <span className={`text-xs ${activeTab === 'staf' ? 'text-slate-300' : 'text-slate-400'}`}>
+              <span className={`text-xs tabular-nums ${activeTab === 'staf' ? 'text-slate-300' : 'text-slate-400'}`}>
                 {stafList.length}
               </span>
             </button>
@@ -1504,15 +1504,15 @@ export default function App() {
                 fetchPermohonan();
               }}
               aria-current={activeTab === 'permohonan' ? 'page' : undefined}
-              className={`flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer ${
+              className={`min-h-11 flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer whitespace-nowrap ${
                 activeTab === 'permohonan'
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <ClipboardList className="w-4 h-4" />
+              <ClipboardList className="w-4 h-4 shrink-0" />
               Permohonan
-              <span className={`text-xs ${activeTab === 'permohonan' ? 'text-slate-300' : 'text-slate-400'}`}>
+              <span className={`text-xs tabular-nums ${activeTab === 'permohonan' ? 'text-slate-300' : 'text-slate-400'}`}>
                 {permohonanList.length}
               </span>
             </button>
@@ -1727,9 +1727,9 @@ export default function App() {
                     onClick={() =>
                       selectedJenisObj && handleDownloadSampleTemplate(selectedJenisObj)
                     }
-                    className="mt-5 w-full flex items-center justify-center gap-2 border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium py-2.5 px-3 rounded-xl text-sm transition cursor-pointer"
+                    className="mt-5 w-full min-h-11 flex items-center justify-center gap-2 border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium py-2.5 px-3 rounded-xl text-sm transition cursor-pointer whitespace-nowrap"
                   >
-                    <Download className="w-4 h-4" />
+                    <Download className="w-4 h-4 shrink-0" />
                     Unduh contoh
                   </button>
                 </div>
@@ -1746,22 +1746,22 @@ export default function App() {
             <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
               <h2 className="text-xl font-bold tracking-tight text-slate-900">Agenda Surat</h2>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="relative">
+              <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto min-w-0">
+                <div className="relative w-full sm:w-auto min-w-0">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     placeholder="Cari nomor, perihal, pembuat..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 w-60"
+                    className="min-h-11 pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 w-full sm:w-60"
                   />
                 </div>
 
                 <select
                   value={filterJenis}
                   onChange={(e) => setFilterJenis(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  className="min-h-11 w-full sm:w-auto max-w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                 >
                   <option value="ALL">Semua Jenis</option>
                   {jenisList.map((j) => (
@@ -1774,7 +1774,7 @@ export default function App() {
                 <select
                   value={filterTahun}
                   onChange={(e) => setFilterTahun(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  className="min-h-11 flex-1 sm:flex-none sm:w-auto max-w-full min-w-0 rounded-lg border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                 >
                   <option value="ALL">Semua Tahun</option>
                   {availableYears.map((yr) => (
@@ -1786,10 +1786,11 @@ export default function App() {
 
                 <button
                   onClick={fetchAllData}
-                  className="p-2.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-600 transition cursor-pointer"
+                  className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-600 transition cursor-pointer shrink-0"
                   title="Refresh Data"
+                  aria-label="Refresh Data"
                 >
-                  <RefreshCw className="w-4 h-4" />
+                  <RefreshCw className="w-4 h-4 shrink-0" />
                 </button>
               </div>
             </div>
@@ -1803,18 +1804,18 @@ export default function App() {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="py-3 px-3">No. Urut</th>
-                      <th className="py-3 px-3">Nomor Surat Lengkap</th>
-                      <th className="py-3 px-3">Tanggal</th>
-                      <th className="py-3 px-3">Perihal & Tujuan</th>
-                      <th className="py-3 px-3">Dibuat Oleh</th>
-                      <th className="py-3 px-3 text-right">Draf Word & Arsip Drive</th>
+                      <th className="py-3 px-3 whitespace-nowrap">No. Urut</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Nomor Surat Lengkap</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Tanggal</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Perihal & Tujuan</th>
+                      <th className="py-3 px-3 whitespace-nowrap">Dibuat Oleh</th>
+                      <th className="py-3 px-3 text-right whitespace-nowrap">Draf Word & Arsip Drive</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
                     {filteredSurat.map((s) => (
                       <tr key={s.id} className="transition-colors hover:bg-slate-50">
-                        <td className="py-3 px-3 font-mono text-xs text-slate-500">
+                        <td className="py-3 px-3 font-mono tabular-nums whitespace-nowrap text-xs text-slate-500">
                           #{String(s.nomor_urut).padStart(3, '0')} ({s.tahun})
                         </td>
                         <td className="py-3 px-3">
@@ -1962,7 +1963,7 @@ export default function App() {
                 <div className="flex items-center gap-2 pt-2">
                   <button
                     type="submit"
-                    className="flex-1 bg-sky-600 hover:bg-sky-700 text-white font-semibold py-2 px-4 rounded-xl text-xs transition cursor-pointer"
+                    className="flex-1 min-h-11 bg-sky-600 hover:bg-sky-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer whitespace-nowrap"
                   >
                     {editingJenis ? 'Simpan Perubahan' : '+ Tambah Kode Surat'}
                   </button>
@@ -1975,7 +1976,7 @@ export default function App() {
                         setFormNama('');
                         setFormVarsText('');
                       }}
-                      className="px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-600 hover:bg-slate-100"
+                      className="min-h-11 px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-600 hover:bg-slate-100 whitespace-nowrap"
                     >
                       Batal
                     </button>
@@ -2037,15 +2038,15 @@ export default function App() {
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         onClick={() => handleDownloadSampleTemplate(j)}
-                        className="inline-flex min-h-9 items-center gap-1.5 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs transition cursor-pointer"
+                        className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs transition cursor-pointer whitespace-nowrap"
                         title="Unduh contoh file Word (.docx) untuk kode ini"
                       >
-                        <FileDown className="w-3.5 h-3.5 text-slate-500" />
+                        <FileDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                         Contoh .docx
                       </button>
 
-                      <label className="inline-flex min-h-9 items-center gap-1.5 px-3 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 font-medium text-xs cursor-pointer transition">
-                        <Upload className="w-3.5 h-3.5" />
+                      <label className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 font-medium text-xs cursor-pointer transition whitespace-nowrap">
+                        <Upload className="w-3.5 h-3.5 shrink-0" />
                         Upload Template .docx
                         <input
                           type="file"
@@ -2066,16 +2067,16 @@ export default function App() {
                           setFormNama(j.nama_jenis);
                           setFormVarsText((j.variabel_template || []).join(', '));
                         }}
-                        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+                        className="h-11 w-11 inline-flex items-center justify-center rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer shrink-0"
                         title="Edit Kode / Nama"
                         aria-label={`Edit ${j.nama_jenis}`}
                       >
-                        <Edit3 className="w-3.5 h-3.5" />
+                        <Edit3 className="w-4 h-4 shrink-0" />
                       </button>
 
                       <button
                         onClick={() => handleToggleAktifJenis(j)}
-                        className={`h-9 w-9 inline-flex items-center justify-center rounded-lg border transition cursor-pointer ${
+                        className={`h-11 w-11 inline-flex items-center justify-center rounded-lg border transition cursor-pointer shrink-0 ${
                           j.aktif
                             ? 'border-amber-200 hover:bg-amber-50 text-amber-600'
                             : 'border-emerald-200 hover:bg-emerald-50 text-emerald-600'
@@ -2083,16 +2084,16 @@ export default function App() {
                         title={j.aktif ? 'Nonaktifkan Kode' : 'Aktifkan Kode'}
                         aria-label={`${j.aktif ? 'Nonaktifkan' : 'Aktifkan'} ${j.nama_jenis}`}
                       >
-                        <Power className="w-3.5 h-3.5" />
+                        <Power className="w-4 h-4 shrink-0" />
                       </button>
 
                       <button
                         onClick={() => handleDeleteJenis(j)}
-                        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-red-200 hover:bg-red-50 text-red-600 transition cursor-pointer"
+                        className="h-11 w-11 inline-flex items-center justify-center rounded-lg border border-red-200 hover:bg-red-50 text-red-600 transition cursor-pointer shrink-0"
                         title="Hapus Kode Surat"
                         aria-label={`Hapus ${j.nama_jenis}`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4 shrink-0" />
                       </button>
                     </div>
                   </div>
@@ -2129,10 +2130,11 @@ export default function App() {
                 </div>
                 <button
                   onClick={fetchAllData}
-                  className="p-2 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-600"
+                  className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-600 cursor-pointer shrink-0"
                   title="Refresh"
+                  aria-label="Refresh daftar staf"
                 >
-                  <RefreshCw className="w-4 h-4" />
+                  <RefreshCw className="w-4 h-4 shrink-0" />
                 </button>
               </div>
 
@@ -2145,11 +2147,11 @@ export default function App() {
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                        <th className="py-3 px-3">Nama Staf</th>
-                        <th className="py-3 px-3">Jabatan</th>
-                        <th className="py-3 px-3">Email Login</th>
-                        <th className="py-3 px-3 text-center">Surat Diterbitkan</th>
-                        <th className="py-3 px-3 text-right">Aksi</th>
+                        <th className="py-3 px-3 whitespace-nowrap">Nama Staf</th>
+                        <th className="py-3 px-3 whitespace-nowrap">Jabatan</th>
+                        <th className="py-3 px-3 whitespace-nowrap">Email Login</th>
+                        <th className="py-3 px-3 text-center whitespace-nowrap">Surat Diterbitkan</th>
+                        <th className="py-3 px-3 text-right whitespace-nowrap">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
@@ -2164,7 +2166,7 @@ export default function App() {
 
                         return (
                           <tr key={st.id} className="transition-colors hover:bg-slate-50">
-                            <td className="py-3 px-3 font-semibold text-slate-900 text-xs">
+                            <td className="py-3 px-3 font-semibold text-slate-900 text-xs whitespace-nowrap">
                               {st.nama_lengkap}
                               {isMe && (
                                 <span className="ml-2 text-[10px] bg-sky-100 text-sky-700 px-2 py-0.5 rounded-full font-bold">
@@ -2172,14 +2174,14 @@ export default function App() {
                                 </span>
                               )}
                             </td>
-                            <td className="py-3 px-3 text-xs text-slate-600">
+                            <td className="py-3 px-3 text-xs text-slate-600 whitespace-nowrap">
                               {st.jabatan}
                             </td>
-                            <td className="py-3 px-3 font-mono text-xs text-slate-500">
+                            <td className="py-3 px-3 font-mono text-xs text-slate-500 whitespace-nowrap">
                               {st.email}
                             </td>
-                            <td className="py-3 px-3 text-center">
-                              <span className="inline-block font-mono font-bold text-xs bg-slate-100 text-slate-800 px-2.5 py-0.5 rounded-full">
+                            <td className="py-3 px-3 text-center whitespace-nowrap">
+                              <span className="inline-block font-mono tabular-nums font-bold text-xs bg-slate-100 text-slate-800 px-2.5 py-0.5 rounded-full">
                                 {countSurat} surat
                               </span>
                             </td>
