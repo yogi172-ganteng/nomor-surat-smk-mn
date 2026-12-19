@@ -105,12 +105,16 @@ CREATE TABLE IF NOT EXISTS public.permohonan_surat (
     keterangan TEXT NOT NULL CHECK (char_length(btrim(keterangan)) BETWEEN 5 AND 2000),
     tanggal_dibutuhkan DATE NOT NULL,
     nomor_whatsapp TEXT NOT NULL CHECK (nomor_whatsapp ~ '^[0-9+() -]{8,20}$'),
+    diarsipkan_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT permohonan_jenis_lainnya_check CHECK (
         (jenis_surat = 'Lainnya' AND NULLIF(btrim(jenis_surat_lainnya), '') IS NOT NULL)
         OR (jenis_surat <> 'Lainnya' AND jenis_surat_lainnya IS NULL)
     )
 );
+
+ALTER TABLE public.permohonan_surat
+ADD COLUMN IF NOT EXISTS diarsipkan_at TIMESTAMPTZ;
 
 -- shortcut: DB burst cap + duplicate guard; upgrade to Cloudflare Turnstile / Edge Function IP rate-limit if targeted spam occurs.
 CREATE OR REPLACE FUNCTION public.guard_permohonan_rate_limit()
@@ -248,18 +252,35 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 BEGIN
-    INSERT INTO public.profil_staf (
-        id, email, nama_lengkap, jabatan, aktif, role
-    )
-    VALUES (
-        NEW.id,
-        COALESCE(NEW.email, ''),
-        COALESCE(NULLIF(NEW.raw_user_meta_data->>'nama_lengkap', ''), split_part(COALESCE(NEW.email, ''), '@', 1), 'Staf TU'),
-        COALESCE(NULLIF(NEW.raw_user_meta_data->>'jabatan', ''), 'Staf Tata Usaha'),
-        NEW.invited_at IS NOT NULL,
-        'staff'
-    )
-    ON CONFLICT (id) DO NOTHING;
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO public.profil_staf (
+            id, email, nama_lengkap, jabatan, aktif, role
+        )
+        VALUES (
+            NEW.id,
+            COALESCE(NEW.email, ''),
+            COALESCE(NULLIF(NEW.raw_user_meta_data->>'nama_lengkap', ''), split_part(COALESCE(NEW.email, ''), '@', 1), 'Staf TU'),
+            COALESCE(NULLIF(NEW.raw_user_meta_data->>'jabatan', ''), 'Staf Tata Usaha'),
+            NEW.invited_at IS NOT NULL,
+            'staff'
+        )
+        ON CONFLICT (id) DO UPDATE
+        SET aktif = public.profil_staf.aktif OR (NEW.invited_at IS NOT NULL);
+    ELSIF TG_OP = 'UPDATE' AND OLD.invited_at IS DISTINCT FROM NEW.invited_at AND NEW.invited_at IS NOT NULL THEN
+        INSERT INTO public.profil_staf (
+            id, email, nama_lengkap, jabatan, aktif, role
+        )
+        VALUES (
+            NEW.id,
+            COALESCE(NEW.email, ''),
+            COALESCE(NULLIF(NEW.raw_user_meta_data->>'nama_lengkap', ''), split_part(COALESCE(NEW.email, ''), '@', 1), 'Staf TU'),
+            COALESCE(NULLIF(NEW.raw_user_meta_data->>'jabatan', ''), 'Staf Tata Usaha'),
+            true,
+            'staff'
+        )
+        ON CONFLICT (id) DO UPDATE
+        SET aktif = true;
+    END IF;
 
     RETURN NEW;
 END;
@@ -276,9 +297,32 @@ SELECT
 FROM auth.users AS u
 ON CONFLICT (id) DO NOTHING;
 
+-- One-time backfill for users invited while trigger only listened to AFTER INSERT
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_trigger t
+        JOIN pg_class c ON c.oid = t.tgrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'auth'
+          AND c.relname = 'users'
+          AND t.tgname = 'on_auth_user_created'
+          AND (t.tgtype & 16) <> 0
+    ) THEN
+        UPDATE public.profil_staf AS p
+        SET aktif = true
+        FROM auth.users AS u
+        WHERE p.id = u.id
+          AND u.invited_at IS NOT NULL
+          AND p.aktif = false;
+    END IF;
+END;
+$$;
+
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
-AFTER INSERT ON auth.users
+AFTER INSERT OR UPDATE OF invited_at ON auth.users
 FOR EACH ROW
 EXECUTE FUNCTION public.handle_new_auth_user();
 
@@ -339,7 +383,8 @@ GRANT INSERT (
     tanggal_dibutuhkan,
     nomor_whatsapp
 ) ON public.permohonan_surat TO anon, authenticated;
-GRANT SELECT ON public.permohonan_surat TO authenticated;
+GRANT SELECT, DELETE ON public.permohonan_surat TO authenticated;
+GRANT UPDATE (diarsipkan_at) ON public.permohonan_surat TO authenticated;
 
 ALTER TABLE public.jenis_surat ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.surat_keluar ENABLE ROW LEVEL SECURITY;
@@ -401,11 +446,22 @@ WITH CHECK (public.is_admin());
 
 DROP POLICY IF EXISTS "Publik kirim permohonan" ON public.permohonan_surat;
 DROP POLICY IF EXISTS "Admin lihat permohonan" ON public.permohonan_surat;
+DROP POLICY IF EXISTS "Admin arsip permohonan" ON public.permohonan_surat;
+DROP POLICY IF EXISTS "Staf lihat permohonan" ON public.permohonan_surat;
+DROP POLICY IF EXISTS "Staf arsip permohonan" ON public.permohonan_surat;
+DROP POLICY IF EXISTS "Admin hapus permohonan" ON public.permohonan_surat;
 CREATE POLICY "Publik kirim permohonan"
 ON public.permohonan_surat FOR INSERT TO anon, authenticated
 WITH CHECK (true);
-CREATE POLICY "Admin lihat permohonan"
+CREATE POLICY "Staf lihat permohonan"
 ON public.permohonan_surat FOR SELECT TO authenticated
+USING (public.is_active_staff());
+CREATE POLICY "Staf arsip permohonan"
+ON public.permohonan_surat FOR UPDATE TO authenticated
+USING (public.is_active_staff())
+WITH CHECK (public.is_active_staff());
+CREATE POLICY "Admin hapus permohonan"
+ON public.permohonan_surat FOR DELETE TO authenticated
 USING (public.is_admin());
 
 -- 9. PRIVATE STORAGE FOR TEMPLATES

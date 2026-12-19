@@ -22,7 +22,7 @@
 | `jenis_surat` | Tidak ada akses | `SELECT` | `SELECT, INSERT, UPDATE, DELETE` |
 | `surat_keluar` | Tidak ada akses | `SELECT`, `INSERT` (milik sendiri & kode aktif), `UPDATE file_arsip_path` (milik sendiri) | Sama + `UPDATE file_arsip_path` semua surat |
 | `profil_staf` | Tidak ada akses | `SELECT` profil sendiri | `SELECT, UPDATE, DELETE` semua staf |
-| `permohonan_surat` | `INSERT` saja | `INSERT` saja | `INSERT, SELECT` |
+| `permohonan_surat` | `INSERT` saja | `INSERT, SELECT, UPDATE (diarsipkan_at)` | `INSERT, SELECT, UPDATE (diarsipkan_at), DELETE` |
 | Bucket `surat` (private) | Tidak ada akses | `SELECT` (unduh template) | `SELECT, INSERT, UPDATE, DELETE` |
 
 ## 4. Matriks Verifikasi Anti-Happy-Path (Wajib Cek Sebelum Selesai)
@@ -33,7 +33,7 @@ Setiap perubahan yang menyentuh area di bawah **wajib** dicek pada jalur tepi/ga
   - [ ] User dengan `profil_staf.aktif = false` langsung ditolak & di-sign-out.
   - [ ] Logout mereset modal/state sensitif (`showConfigModal`, `currentUser`).
 - **Role & Permission**
-  - [ ] Staf biasa (`role = 'staff'`) tidak bisa membuka tab `Jenis Surat`, `Staf`, `Permohonan`, maupun modal pengaturan Supabase.
+  - [ ] Staf biasa (`role = 'staff'`) bisa melihat & mengarsipkan `Permohonan`, tetapi tidak bisa menghapus permohonan permanen, serta tidak bisa membuka tab `Jenis Surat`, `Staf`, maupun modal pengaturan Supabase.
   - [ ] Staf biasa tidak bisa mengedit link arsip surat milik staf lain.
 - **Form Publik (`/?form=permohonan`)**
   - [ ] Memilih `Lainnya` mewajibkan input `jenis_surat_lainnya`; memilih jenis lain mengirim `jenis_surat_lainnya: null`.

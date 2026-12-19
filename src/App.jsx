@@ -26,6 +26,8 @@ import {
   UserCheck,
   UserPlus,
   ClipboardList,
+  Archive,
+  ArchiveRestore,
 } from 'lucide-react';
 import PublicRequestPage from './components/PublicRequestPage';
 import AuthScreen from './components/AuthScreen';
@@ -58,6 +60,8 @@ export default function App() {
   const [stafList, setStafList] = useState([]);
   const [permohonanList, setPermohonanList] = useState([]);
   const [permohonanLoading, setPermohonanLoading] = useState(false);
+  const [permohonanFilter, setPermohonanFilter] = useState('aktif'); // 'aktif' | 'arsip'
+  const [permohonanBusyId, setPermohonanBusyId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [isSupabaseConnected, setIsSupabaseConnected] = useState(false);
   const [showConfigModal, setShowConfigModal] = useState(false);
@@ -110,14 +114,15 @@ export default function App() {
 
   // Load initial config & data
   const fetchAllData = async (targetAdapter = adapter) => {
+    const activeAdapter = targetAdapter?.loadDashboardData ? targetAdapter : adapter;
     setLoading(true);
     try {
       const { jenisList: jData, suratList: sData, stafList: pData } =
-        await targetAdapter.loadDashboardData();
+        await activeAdapter.loadDashboardData();
       setJenisList(jData);
       setSuratList(sData);
       setStafList(pData);
-      setIsSupabaseConnected(targetAdapter.mode === 'supabase');
+      setIsSupabaseConnected(activeAdapter.mode === 'supabase');
       if (jData.length > 0 && !jData.some((j) => j.kode === kodeJenis && j.aktif)) {
         const firstActive = jData.find((j) => j.aktif);
         if (firstActive) setKodeJenis(firstActive.kode);
@@ -131,9 +136,10 @@ export default function App() {
   };
 
   const fetchPermohonan = async (targetAdapter = adapter) => {
+    const activeAdapter = targetAdapter?.permohonan ? targetAdapter : adapter;
     setPermohonanLoading(true);
     try {
-      const data = await targetAdapter.permohonan.list();
+      const data = await activeAdapter.permohonan.list();
       setPermohonanList(data);
     } catch (err) {
       showToast(`Gagal memuat permohonan: ${err.message}`, 'error');
@@ -141,6 +147,56 @@ export default function App() {
       setPermohonanLoading(false);
     }
   };
+
+  const handleToggleArchivePermohonan = async (request) => {
+    const nextArchived = !request.diarsipkan_at;
+    setPermohonanBusyId(request.id);
+    try {
+      await adapter.permohonan.setArchived(request.id, nextArchived);
+      const stamp = nextArchived ? new Date().toISOString() : null;
+      setPermohonanList((prev) =>
+        prev.map((item) =>
+          item.id === request.id ? { ...item, diarsipkan_at: stamp } : item
+        )
+      );
+      showToast(
+        nextArchived
+          ? `Permohonan "${request.nama_lengkap}" dipindahkan ke arsip.`
+          : `Permohonan "${request.nama_lengkap}" dipulihkan ke daftar aktif.`
+      );
+    } catch (err) {
+      showToast(`Gagal memperbarui arsip permohonan: ${err.message}`, 'error');
+    } finally {
+      setPermohonanBusyId(null);
+    }
+  };
+
+  const handleDeletePermohonan = async (request) => {
+    if (!isAdminUser) return;
+    if (
+      !confirm(
+        `Hapus permanen permohonan dari "${request.nama_lengkap}"? Tindakan ini tidak dapat dibatalkan.`
+      )
+    ) {
+      return;
+    }
+    setPermohonanBusyId(request.id);
+    try {
+      await adapter.permohonan.remove(request.id);
+      setPermohonanList((prev) => prev.filter((item) => item.id !== request.id));
+      showToast(`Permohonan "${request.nama_lengkap}" berhasil dihapus.`);
+    } catch (err) {
+      showToast(`Gagal menghapus permohonan: ${err.message}`, 'error');
+    } finally {
+      setPermohonanBusyId(null);
+    }
+  };
+
+  const activePermohonanCount = permohonanList.filter((p) => !p.diarsipkan_at).length;
+  const archivedPermohonanCount = permohonanList.filter((p) => Boolean(p.diarsipkan_at)).length;
+  const visiblePermohonan = permohonanList.filter((p) =>
+    permohonanFilter === 'arsip' ? Boolean(p.diarsipkan_at) : !p.diarsipkan_at
+  );
 
   // Check session on startup
   useEffect(() => {
@@ -167,6 +223,7 @@ export default function App() {
         }
       } catch (err) {
         setCurrentUser(null);
+        setIsRecoveryMode(false);
         showToast(`Gagal memuat profil akun: ${err.message}`, 'error');
       }
       setAuthChecking(false);
@@ -186,16 +243,18 @@ export default function App() {
   }, [currentUser, stafList]);
 
   useEffect(() => {
-    if (!isAdminUser && ['master', 'staf', 'permohonan'].includes(activeTab)) {
+    if (!isAdminUser && ['master', 'staf'].includes(activeTab)) {
       setActiveTab('buat');
     }
   }, [isAdminUser, activeTab]);
 
   useEffect(() => {
-    if (isAdminUser) {
+    if (currentUser) {
       fetchPermohonan();
+    } else {
+      setPermohonanList([]);
     }
-  }, [isAdminUser, adapter]);
+  }, [currentUser, adapter]);
 
   const handleAuthenticated = async (user) => {
     setCurrentUser(user);
@@ -208,6 +267,26 @@ export default function App() {
     setShowConfigModal(false);
     setCurrentUser(null);
     showToast('Anda telah keluar.');
+  };
+
+  // Aktifkan / nonaktifkan akun staf dari daftar
+  const handleToggleAktifStaf = async (stafObj) => {
+    if (stafObj.id === currentUser?.id) {
+      showToast('Tidak dapat menonaktifkan akun yang sedang Anda gunakan login.', 'error');
+      return;
+    }
+    const nextAktif = stafObj.aktif === false;
+    try {
+      await adapter.staf.setAktif(stafObj.id, nextAktif);
+      await fetchAllData();
+      showToast(
+        nextAktif
+          ? `Akun ${stafObj.nama_lengkap} berhasil diaktifkan.`
+          : `Akun ${stafObj.nama_lengkap} dinonaktifkan.`
+      );
+    } catch (err) {
+      showToast(`Gagal mengubah status staf: ${err.message}`, 'error');
+    }
   };
 
   // Hapus profil staf dari daftar
@@ -565,6 +644,24 @@ export default function App() {
               {suratList.length}
             </span>
           </button>
+          <button
+            onClick={() => {
+              setActiveTab('permohonan');
+              fetchPermohonan();
+            }}
+            aria-current={activeTab === 'permohonan' ? 'page' : undefined}
+            className={`min-h-11 flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer whitespace-nowrap ${
+              activeTab === 'permohonan'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <ClipboardList className="w-4 h-4 shrink-0" />
+            Permohonan
+            <span className={`text-xs tabular-nums ${activeTab === 'permohonan' ? 'text-slate-300' : 'text-slate-400'}`}>
+              {activePermohonanCount}
+            </span>
+          </button>
           {isAdminUser && (
             <button
               onClick={() => setActiveTab('master')}
@@ -596,26 +693,6 @@ export default function App() {
               Staf
               <span className={`text-xs tabular-nums ${activeTab === 'staf' ? 'text-slate-300' : 'text-slate-400'}`}>
                 {stafList.length}
-              </span>
-            </button>
-          )}
-          {isAdminUser && (
-            <button
-              onClick={() => {
-                setActiveTab('permohonan');
-                fetchPermohonan();
-              }}
-              aria-current={activeTab === 'permohonan' ? 'page' : undefined}
-              className={`min-h-11 flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer whitespace-nowrap ${
-                activeTab === 'permohonan'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <ClipboardList className="w-4 h-4 shrink-0" />
-              Permohonan
-              <span className={`text-xs tabular-nums ${activeTab === 'permohonan' ? 'text-slate-300' : 'text-slate-400'}`}>
-                {permohonanList.length}
               </span>
             </button>
           )}
@@ -887,7 +964,7 @@ export default function App() {
                 </select>
 
                 <button
-                  onClick={fetchAllData}
+                  onClick={() => fetchAllData()}
                   className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-600 transition cursor-pointer shrink-0"
                   title="Refresh Data"
                   aria-label="Refresh Data"
@@ -1218,7 +1295,7 @@ export default function App() {
                 </h3>
               </div>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Undang akun melalui Supabase Authentication → Users. Profil staf dibuat otomatis setelah undangan.
+                Undang akun melalui Supabase Authentication → Users → Invite user (otomatis aktif dengan hak Staf, lalu staf membuat password dari link email). Jika akun dibuat manual lewat Create new user, klik tombol Aktifkan pada tabel di samping.
               </p>
             </div>
 
@@ -1231,7 +1308,7 @@ export default function App() {
                   </h3>
                 </div>
                 <button
-                  onClick={fetchAllData}
+                  onClick={() => fetchAllData()}
                   className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-600 cursor-pointer shrink-0"
                   title="Refresh"
                   aria-label="Refresh daftar staf"
@@ -1250,6 +1327,7 @@ export default function App() {
                     <thead>
                       <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                         <th className="py-3 px-3 whitespace-nowrap">Nama Staf</th>
+                        <th className="py-3 px-3 whitespace-nowrap">Status</th>
                         <th className="py-3 px-3 whitespace-nowrap">Jabatan</th>
                         <th className="py-3 px-3 whitespace-nowrap">Email Login</th>
                         <th className="py-3 px-3 text-center whitespace-nowrap">Surat Diterbitkan</th>
@@ -1260,16 +1338,33 @@ export default function App() {
                       {stafList.map((st) => {
                         const countSurat = countSuratByStaf(st, suratList, stafList);
                         const isMe = st.id === currentUser?.id;
+                        const isAktif = st.aktif !== false;
 
                         return (
                           <tr key={st.id} className="transition-colors hover:bg-slate-50">
                             <td className="py-3 px-3 font-semibold text-slate-900 text-xs whitespace-nowrap">
                               {st.nama_lengkap}
+                              {st.role === 'admin' && (
+                                <span className="ml-2 text-[10px] bg-slate-200 text-slate-800 px-2 py-0.5 rounded-full font-bold">
+                                  Admin
+                                </span>
+                              )}
                               {isMe && (
                                 <span className="ml-2 text-[10px] bg-sky-100 text-sky-700 px-2 py-0.5 rounded-full font-bold">
                                   Anda
                                 </span>
                               )}
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                                  isAktif
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                }`}
+                              >
+                                {isAktif ? 'Aktif' : 'Belum Aktif'}
+                              </span>
                             </td>
                             <td className="py-3 px-3 text-xs text-slate-600 whitespace-nowrap">
                               {st.jabatan}
@@ -1282,15 +1377,32 @@ export default function App() {
                                 {countSurat} surat
                               </span>
                             </td>
-                            <td className="py-3 px-3 text-right">
+                            <td className="py-3 px-3 text-right whitespace-nowrap">
                               {!isMe && (
-                                <button
-                                  onClick={() => handleDeleteStaf(st)}
-                                  className="p-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-red-600"
-                                  title="Hapus dari daftar staf"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                <div className="inline-flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleAktifStaf(st)}
+                                    className={`min-h-11 inline-flex items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition cursor-pointer ${
+                                      isAktif
+                                        ? 'border-amber-200 hover:bg-amber-50 text-amber-700'
+                                        : 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                                    }`}
+                                    title={isAktif ? 'Nonaktifkan akun staf' : 'Aktifkan akun staf'}
+                                  >
+                                    <Power className="w-3.5 h-3.5 shrink-0" />
+                                    {isAktif ? 'Nonaktifkan' : 'Aktifkan'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteStaf(st)}
+                                    className="h-11 w-11 inline-flex items-center justify-center rounded-lg border border-red-200 hover:bg-red-50 text-red-600 transition cursor-pointer shrink-0"
+                                    title="Hapus dari daftar staf"
+                                    aria-label={`Hapus ${st.nama_lengkap}`}
+                                  >
+                                    <Trash2 className="w-4 h-4 shrink-0" />
+                                  </button>
+                                </div>
                               )}
                             </td>
                           </tr>
@@ -1304,7 +1416,7 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'permohonan' && isAdminUser && (
+        {activeTab === 'permohonan' && (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1315,28 +1427,58 @@ export default function App() {
                   Tinjau kebutuhan surat dan hubungi pemohon melalui WhatsApp.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={fetchPermohonan}
-                disabled={permohonanLoading}
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
-              >
-                <RefreshCw className={`h-4 w-4 ${permohonanLoading ? 'animate-spin' : ''}`} />
-                Muat ulang
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
+                  <button
+                    type="button"
+                    onClick={() => setPermohonanFilter('aktif')}
+                    aria-pressed={permohonanFilter === 'aktif'}
+                    className={`min-h-11 rounded-md px-3 text-sm font-medium transition ${
+                      permohonanFilter === 'aktif'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    Aktif ({activePermohonanCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPermohonanFilter('arsip')}
+                    aria-pressed={permohonanFilter === 'arsip'}
+                    className={`min-h-11 rounded-md px-3 text-sm font-medium transition ${
+                      permohonanFilter === 'arsip'
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    Arsip ({archivedPermohonanCount})
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchPermohonan()}
+                  disabled={permohonanLoading}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                >
+                  <RefreshCw className={`h-4 w-4 ${permohonanLoading ? 'animate-spin' : ''}`} />
+                  Muat ulang
+                </button>
+              </div>
             </div>
 
             {permohonanLoading ? (
               <p className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
                 Memuat permohonan...
               </p>
-            ) : permohonanList.length === 0 ? (
+            ) : visiblePermohonan.length === 0 ? (
               <p className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-                Belum ada permohonan.
+                {permohonanFilter === 'arsip'
+                  ? 'Belum ada permohonan di arsip.'
+                  : 'Belum ada permohonan aktif.'}
               </p>
             ) : (
               <div className="space-y-3">
-                {permohonanList.map((request) => (
+                {visiblePermohonan.map((request) => (
                   <article
                     key={request.id}
                     className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
@@ -1346,12 +1488,19 @@ export default function App() {
                         <h3 className="font-semibold text-slate-900">{request.nama_lengkap}</h3>
                         <p className="mt-0.5 text-sm text-slate-600">{request.jabatan}</p>
                       </div>
-                      <time
-                        dateTime={request.created_at}
-                        className="text-xs text-slate-500"
-                      >
-                        Dikirim {new Date(request.created_at).toLocaleString('id-ID')}
-                      </time>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <time
+                          dateTime={request.created_at}
+                          className="text-xs text-slate-500"
+                        >
+                          Dikirim {new Date(request.created_at).toLocaleString('id-ID')}
+                        </time>
+                        {request.diarsipkan_at && (
+                          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800 border border-amber-200">
+                            Diarsipkan {new Date(request.diarsipkan_at).toLocaleDateString('id-ID')}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                       <div>
@@ -1388,6 +1537,37 @@ export default function App() {
                         </dd>
                       </div>
                     </dl>
+                    <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleArchivePermohonan(request)}
+                        disabled={permohonanBusyId === request.id}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                      >
+                        {request.diarsipkan_at ? (
+                          <>
+                            <ArchiveRestore className="h-4 w-4" />
+                            Pulihkan
+                          </>
+                        ) : (
+                          <>
+                            <Archive className="h-4 w-4" />
+                            Arsipkan
+                          </>
+                        )}
+                      </button>
+                      {isAdminUser && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePermohonan(request)}
+                          disabled={permohonanBusyId === request.id}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-red-200 bg-white px-3 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                          Hapus
+                        </button>
+                      )}
+                    </div>
                   </article>
                 ))}
               </div>

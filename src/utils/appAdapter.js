@@ -18,6 +18,7 @@ const INITIAL_STAF = [
     nama_lengkap: 'Admin Tata Usaha',
     jabatan: 'Kepala Tata Usaha',
     aktif: true,
+    role: 'admin',
     created_at: new Date().toISOString(),
   },
 ];
@@ -30,8 +31,55 @@ const KEYS = {
   user: 'smk_mn_local_user',
 };
 
-export function createSupabaseAdapter(client) {
+function parseAuthCallbackUrl(locationObj) {
+  if (!locationObj) {
+    return {
+      requiresPasswordSetup: false,
+      type: null,
+      tokenHash: null,
+      errorDescription: null,
+    };
+  }
+  const hashParams = new URLSearchParams(String(locationObj.hash || '').replace(/^#/, ''));
+  const searchParams = new URLSearchParams(String(locationObj.search || ''));
+
+  const errorDescription =
+    hashParams.get('error_description') || searchParams.get('error_description') || null;
+  const hashType = hashParams.get('type');
+  const hasAccessToken = Boolean(hashParams.get('access_token'));
+  const tokenHash = searchParams.get('token_hash');
+  const queryType = searchParams.get('type');
+
+  if (hasAccessToken && (hashType === 'invite' || hashType === 'recovery')) {
+    return {
+      requiresPasswordSetup: true,
+      type: hashType,
+      tokenHash: null,
+      errorDescription: null,
+    };
+  }
+  if (tokenHash && (queryType === 'invite' || queryType === 'recovery')) {
+    return {
+      requiresPasswordSetup: true,
+      type: queryType,
+      tokenHash,
+      errorDescription: null,
+    };
+  }
+  return {
+    requiresPasswordSetup: false,
+    type: null,
+    tokenHash: null,
+    errorDescription,
+  };
+}
+
+export function createSupabaseAdapter(client, locationObj = globalThis.location) {
   const binaryCache = new Map();
+  const initialCallback = parseAuthCallbackUrl(locationObj);
+  let pendingPasswordSetup = initialCallback.requiresPasswordSetup;
+  let pendingCallbackError = initialCallback.errorDescription;
+  let verifyOtpPromise = null;
 
   async function resolveUserProfile(sbUser) {
     if (!sbUser) return { user: null, inactive: false };
@@ -82,17 +130,70 @@ export function createSupabaseAdapter(client) {
     mode: 'supabase',
     auth: {
       onRecovery(callback) {
+        if (pendingPasswordSetup) {
+          callback();
+        }
         const {
           data: { subscription },
         } = client.auth.onAuthStateChange((event) => {
-          if (event === 'PASSWORD_RECOVERY') callback();
+          if (event === 'PASSWORD_RECOVERY') {
+            pendingPasswordSetup = true;
+            callback();
+          }
         });
         return () => subscription?.unsubscribe();
       },
       async getSessionUser() {
+        if (pendingCallbackError) {
+          pendingCallbackError = null;
+          if (globalThis.history?.replaceState && globalThis.location) {
+            globalThis.history.replaceState(
+              globalThis.history.state,
+              '',
+              `${globalThis.location.pathname}${globalThis.location.search}`
+            );
+          }
+          throw new Error(
+            'Tautan email tidak valid atau sudah kedaluwarsa. Gunakan Lupa password untuk meminta tautan baru.'
+          );
+        }
+
+        if (pendingPasswordSetup && initialCallback.tokenHash && client.auth.verifyOtp) {
+          if (!verifyOtpPromise) {
+            verifyOtpPromise = client.auth.verifyOtp({
+              token_hash: initialCallback.tokenHash,
+              type: initialCallback.type,
+            });
+          }
+          const { error: otpError } = await verifyOtpPromise;
+          if (globalThis.history?.replaceState && globalThis.location) {
+            const cleanUrl = new URL(globalThis.location.href);
+            cleanUrl.searchParams.delete('token_hash');
+            cleanUrl.searchParams.delete('type');
+            globalThis.history.replaceState(globalThis.history.state, '', cleanUrl.toString());
+          }
+          if (otpError) {
+            pendingPasswordSetup = false;
+            throw new Error(
+              'Tautan email tidak valid atau sudah kedaluwarsa. Gunakan Lupa password untuk meminta tautan baru.'
+            );
+          }
+        }
+
         const {
           data: { session },
         } = await client.auth.getSession();
+
+        if (pendingPasswordSetup) {
+          if (!session?.user) {
+            pendingPasswordSetup = false;
+            throw new Error(
+              'Sesi tautan email sudah berakhir. Gunakan Lupa password untuk meminta tautan baru.'
+            );
+          }
+          return { user: null, inactive: false };
+        }
+
         if (!session?.user) return { user: null, inactive: false };
         return resolveUserProfile(session.user);
       },
@@ -114,6 +215,7 @@ export function createSupabaseAdapter(client) {
       async updatePassword(newPassword) {
         const { error } = await client.auth.updateUser({ password: newPassword });
         if (error) throw error;
+        pendingPasswordSetup = false;
         const { error: signOutError } = await client.auth.signOut({ scope: 'local' });
         return { signOutError };
       },
@@ -179,6 +281,13 @@ export function createSupabaseAdapter(client) {
       },
     },
     staf: {
+      async setAktif(id, aktif) {
+        const { error } = await client
+          .from('profil_staf')
+          .update({ aktif: Boolean(aktif) })
+          .eq('id', id);
+        if (error) throw error;
+      },
       async remove(id) {
         const { error } = await client.from('profil_staf').delete().eq('id', id);
         if (error) throw error;
@@ -195,6 +304,17 @@ export function createSupabaseAdapter(client) {
       },
       async submit(payload) {
         const { error } = await client.from('permohonan_surat').insert(payload);
+        if (error) throw error;
+      },
+      async setArchived(id, archived) {
+        const { error } = await client
+          .from('permohonan_surat')
+          .update({ diarsipkan_at: archived ? new Date().toISOString() : null })
+          .eq('id', id);
+        if (error) throw error;
+      },
+      async remove(id) {
+        const { error } = await client.from('permohonan_surat').delete().eq('id', id);
         if (error) throw error;
       },
     },
@@ -271,7 +391,14 @@ export function createLocalAdapter(storage = globalThis.localStorage) {
       },
       async getSessionUser() {
         const raw = storage.getItem(KEYS.user);
-        return { user: raw ? JSON.parse(raw) : null, inactive: false };
+        if (!raw) return { user: null, inactive: false };
+        const parsed = JSON.parse(raw);
+        const latest = readJson(KEYS.staf, INITIAL_STAF).find((u) => u.id === parsed.id);
+        if (!latest || latest.aktif === false) {
+          storage.removeItem(KEYS.user);
+          return { user: null, inactive: true };
+        }
+        return { user: latest, inactive: false };
       },
       async signIn(email) {
         const cleanEmail = email.trim();
@@ -284,9 +411,14 @@ export function createLocalAdapter(storage = globalThis.localStorage) {
             nama_lengkap: cleanEmail.split('@')[0],
             jabatan: 'Staf Tata Usaha',
             aktif: true,
+            role: 'staff',
             created_at: new Date().toISOString(),
           };
           writeJson(KEYS.staf, [...list, found]);
+        }
+        if (found.aktif === false) {
+          storage.removeItem(KEYS.user);
+          return { user: null, inactive: true };
         }
         storage.setItem(KEYS.user, JSON.stringify(found));
         return { user: found, inactive: false };
@@ -385,6 +517,13 @@ export function createLocalAdapter(storage = globalThis.localStorage) {
       },
     },
     staf: {
+      async setAktif(id, aktif) {
+        const next = Boolean(aktif);
+        const updated = readJson(KEYS.staf, INITIAL_STAF).map((s) =>
+          s.id === id ? { ...s, aktif: next } : s
+        );
+        writeJson(KEYS.staf, updated);
+      },
       async remove(id) {
         const updated = readJson(KEYS.staf, INITIAL_STAF).filter((s) => s.id !== id);
         writeJson(KEYS.staf, updated);
@@ -399,9 +538,20 @@ export function createLocalAdapter(storage = globalThis.localStorage) {
         const row = {
           id: crypto.randomUUID(),
           ...payload,
+          diarsipkan_at: null,
           created_at: new Date().toISOString(),
         };
         writeJson(KEYS.permohonan, [row, ...list]);
+      },
+      async setArchived(id, archived) {
+        const updated = readJson(KEYS.permohonan).map((p) =>
+          p.id === id ? { ...p, diarsipkan_at: archived ? new Date().toISOString() : null } : p
+        );
+        writeJson(KEYS.permohonan, updated);
+      },
+      async remove(id) {
+        const updated = readJson(KEYS.permohonan).filter((p) => p.id !== id);
+        writeJson(KEYS.permohonan, updated);
       },
     },
     templates: {

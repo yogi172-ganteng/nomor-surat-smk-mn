@@ -19,7 +19,10 @@ import {
   extractVariablesFromDocx,
   generateSampleTemplateBlob,
 } from '../src/utils/docxEngine.js';
-import { createLocalAdapter } from '../src/utils/appAdapter.js';
+import {
+  createLocalAdapter,
+  createSupabaseAdapter,
+} from '../src/utils/appAdapter.js';
 import {
   renderLetterDocx,
   uploadLetterTemplate,
@@ -161,6 +164,25 @@ test('Persistence & Auth Seam: in-memory adapter handles auth, surat, cascade re
   const reqs = await adapter.permohonan.list();
   assert.equal(reqs.length, 1);
   assert.equal(reqs[0].nama_lengkap, 'Ibu Ani');
+  assert.equal(reqs[0].diarsipkan_at, null);
+
+  // Archive, restore, and delete public request
+  await adapter.permohonan.setArchived(reqs[0].id, true);
+  assert.ok((await adapter.permohonan.list())[0].diarsipkan_at);
+  await adapter.permohonan.setArchived(reqs[0].id, false);
+  assert.equal((await adapter.permohonan.list())[0].diarsipkan_at, null);
+  await adapter.permohonan.remove(reqs[0].id);
+  assert.equal((await adapter.permohonan.list()).length, 0);
+
+  // Deactivate & reactivate staff account
+  await adapter.staf.setAktif(user.id, false);
+  assert.deepEqual(await adapter.auth.getSessionUser(), { user: null, inactive: true });
+  assert.deepEqual(await adapter.auth.signIn('staf@smkmn.sch.id', 'secret'), {
+    user: null,
+    inactive: true,
+  });
+  await adapter.staf.setAktif(user.id, true);
+  assert.equal((await adapter.auth.signIn('staf@smkmn.sch.id', 'secret')).user.id, user.id);
 
   // Remove staff & sign out
   await adapter.staf.remove(user.id);
@@ -291,6 +313,122 @@ test('Locked Scope: mobile Agenda select guard, favicon, and SQL RLS/policies st
   assert.match(appSrc, /w-full sm:w-auto max-w-full min-w-0/);
   assert.match(htmlSrc, /<link[\s\S]*rel="icon"/);
   assert.match(sqlSrc, /ALTER TABLE public\.permohonan_surat ENABLE ROW LEVEL SECURITY;/);
+  assert.match(sqlSrc, /ADD COLUMN IF NOT EXISTS diarsipkan_at TIMESTAMPTZ;/);
+  assert.match(sqlSrc, /GRANT UPDATE \(diarsipkan_at\) ON public\.permohonan_surat TO authenticated;/);
+  assert.match(sqlSrc, /CREATE POLICY "Staf lihat permohonan"[\s\S]*?public\.is_active_staff\(\)/);
+  assert.match(sqlSrc, /CREATE POLICY "Staf arsip permohonan"[\s\S]*?public\.is_active_staff\(\)/);
+  assert.match(sqlSrc, /CREATE POLICY "Admin hapus permohonan"[\s\S]*?public\.is_admin\(\)/);
+  assert.doesNotMatch(sqlSrc, /CREATE POLICY "Admin lihat permohonan"/);
+  assert.doesNotMatch(sqlSrc, /CREATE POLICY "Admin arsip permohonan"/);
+  assert.match(appSrc, /\['master',\s*'staf'\]\.includes\(activeTab\)/);
+  assert.doesNotMatch(appSrc, /activeTab === 'permohonan' && isAdminUser/);
+  assert.match(appSrc, /\{isAdminUser && \(\s*<button[\s\S]*?handleDeletePermohonan/);
   assert.match(sqlSrc, /CREATE TRIGGER trg_before_insert_permohonan_rate_limit/);
+  assert.match(sqlSrc, /AFTER INSERT OR UPDATE OF invited_at ON auth\.users/);
   assert.doesNotMatch(sqlSrc, /CREATE POLICY "Admin hapus surat"/);
+});
+
+test('Supabase Invite Flow: type=invite redirect triggers password setup without premature sign-out', async () => {
+  let signedOutCount = 0;
+  let updatedPassword = null;
+  let profileAktif = false;
+
+  const mockClient = {
+    auth: {
+      onAuthStateChange(cb) {
+        // GoTrue emits SIGNED_IN (not PASSWORD_RECOVERY) for type=invite links
+        queueMicrotask(() => cb('SIGNED_IN', { user: { id: 'u-inv' } }));
+        return { data: { subscription: { unsubscribe() {} } } };
+      },
+      async getSession() {
+        return { data: { session: { user: { id: 'u-inv', email: 'baru@smkmn.sch.id' } } } };
+      },
+      async updateUser({ password }) {
+        updatedPassword = password;
+        return { data: { user: { id: 'u-inv' } }, error: null };
+      },
+      async signOut() {
+        signedOutCount += 1;
+        return { error: null };
+      },
+      async signInWithPassword() {
+        return { data: { user: { id: 'u-inv', email: 'baru@smkmn.sch.id' } }, error: null };
+      },
+    },
+    from(table) {
+      assert.equal(table, 'profil_staf');
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                async maybeSingle() {
+                  return {
+                    data: profileAktif
+                      ? {
+                          id: 'u-inv',
+                          email: 'baru@smkmn.sch.id',
+                          nama_lengkap: 'Staf Baru',
+                          jabatan: 'Staf Tata Usaha',
+                          aktif: true,
+                          role: 'staff',
+                        }
+                      : null,
+                    error: null,
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  const adapter = createSupabaseAdapter(mockClient, {
+    hash: '#access_token=tok123&refresh_token=ref123&type=invite',
+    search: '',
+  });
+
+  let recoveryTriggered = false;
+  const unsub = adapter.auth.onRecovery(() => {
+    recoveryTriggered = true;
+  });
+
+  assert.equal(recoveryTriggered, true);
+
+  // Even before profileAktif is true, invite password setup must NOT sign out the one-time invite session
+  const sessionState = await adapter.auth.getSessionUser();
+  assert.equal(signedOutCount, 0);
+  assert.equal(sessionState.inactive, false);
+  assert.equal(sessionState.user, null);
+
+  // User sets their first password, which then signs out cleanly
+  await adapter.auth.updatePassword('Rahasia123');
+  assert.equal(updatedPassword, 'Rahasia123');
+  assert.equal(signedOutCount, 1);
+
+  // While still inactive in DB, normal signIn is blocked
+  const blockedLogin = await adapter.auth.signIn('baru@smkmn.sch.id', 'Rahasia123');
+  assert.equal(blockedLogin.inactive, true);
+
+  // Once active (via trigger or admin toggle), normal signIn succeeds with role 'staff'
+  profileAktif = true;
+  const activeLogin = await adapter.auth.signIn('baru@smkmn.sch.id', 'Rahasia123');
+  assert.equal(activeLogin.inactive, false);
+  assert.equal(activeLogin.user.role, 'staff');
+  unsub();
+
+  // Expired invite link surfaces friendly Indonesian error without entering password setup
+  const expiredAdapter = createSupabaseAdapter(mockClient, {
+    hash: '#error=access_denied&error_code=otp_expired&error_description=Email+link+has+expired',
+    search: '',
+  });
+  let expiredRecovery = false;
+  const unsubExpired = expiredAdapter.auth.onRecovery(() => {
+    expiredRecovery = true;
+  });
+  assert.equal(expiredRecovery, false);
+  await assert.rejects(() => expiredAdapter.auth.getSessionUser(), /kedaluwarsa/);
+  unsubExpired();
 });

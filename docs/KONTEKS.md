@@ -2,8 +2,8 @@
 
 ## Ringkasan Produk
 Aplikasi web internal + form publik untuk:
-- **Staf TU (`staff`)**: membuat nomor surat keluar otomatis, mengunduh draf Word (`.docx`), melihat Buku Agenda, dan menautkan link arsip PDF Google Drive untuk surat yang dibuatnya sendiri.
-- **Admin TU (`admin`)**: seluruh hak staf + kelola Master Jenis Surat & template `.docx`, melihat daftar staf, dan membaca kotak masuk **Permohonan Guru**.
+- **Staf TU (`staff`)**: membuat nomor surat keluar otomatis, mengunduh draf Word (`.docx`), melihat Buku Agenda, menautkan link arsip PDF Google Drive untuk surat yang dibuatnya sendiri, serta melihat & mengarsipkan/memulihkan kotak masuk **Permohonan Guru**.
+- **Admin TU (`admin`)**: seluruh hak staf + kelola Master Jenis Surat & template `.docx`, mengaktifkan/menonaktifkan/menghapus profil staf, dan menghapus permanen data **Permohonan Guru**.
 - **Guru Umum (tanpa login / `anon`)**: mengisi form publik di `/?form=permohonan`. Pengiriman **tidak** langsung menerbitkan nomor surat.
 
 ## Lingkungan & Deploy
