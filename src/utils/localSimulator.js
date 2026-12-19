@@ -1,4 +1,5 @@
 // Data & fungsi simulasi lokal (LocalStorage)
+import { computeNomorSurat } from './docxUtils';
 
 const INITIAL_JENIS = [
   { id: '1', kode: 'SPm', nama_jenis: 'Surat Permohonan', template_path: 'sample:SPm', variabel_template: ['nama_taruna', 'nis', 'jurusan', 'keterangan'], aktif: true },
@@ -74,28 +75,21 @@ export function saveLocalStaf(list) {
  */
 export function simulatePostgresInsertSurat({ kode_jenis, tanggal_surat, perihal, tujuan, data_variabel, nama_pembuat }) {
   const list = loadLocalSurat();
-  const [y, m] = tanggal_surat.split('-').map(Number);
-  const v_tahun = y;
-  const v_bulan = m;
-  const v_semester = v_bulan >= 7 ? 'I' : 'II';
-  const v_bulan_romawi = ROMAWI[v_bulan - 1];
-
-  const suratTahunIni = list.filter((s) => Number(s.tahun) === v_tahun);
-  const maxUrut = suratTahunIni.reduce((max, s) => Math.max(max, Number(s.nomor_urut || 0)), 0);
-  const v_urut_berikutnya = maxUrut + 1;
-  const v_urut_str = String(v_urut_berikutnya).padStart(Math.max(3, String(v_urut_berikutnya).length), '0');
-
-  const nomor_surat_lengkap = `${v_urut_str}/${kode_jenis}/SMK.MN/${v_semester}/${v_bulan_romawi}/${v_tahun}`;
+  const computed = computeNomorSurat({
+    kodeJenis: kode_jenis,
+    tanggalSurat: tanggal_surat,
+    existingSurat: list,
+  });
 
   const newRow = {
     id: crypto.randomUUID(),
-    nomor_urut: v_urut_berikutnya,
-    nomor_surat_lengkap,
+    nomor_urut: computed.nomorUrut,
+    nomor_surat_lengkap: computed.nomorSuratLengkap,
     kode_jenis,
     tanggal_surat,
-    semester: v_semester,
-    bulan_romawi: v_bulan_romawi,
-    tahun: v_tahun,
+    semester: computed.semester,
+    bulan_romawi: computed.bulanRomawi,
+    tahun: computed.tahun,
     perihal,
     tujuan,
     data_variabel: data_variabel || {},

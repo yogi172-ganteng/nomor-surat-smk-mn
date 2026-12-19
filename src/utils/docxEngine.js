@@ -1,9 +1,15 @@
 import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
-import { saveAs } from 'file-saver';
-import { RESERVED_VARS } from './docxUtils';
+import { RESERVED_VARS } from './docxUtils.js';
 
-export { formatTanggalIndo, RESERVED_VARS } from './docxUtils';
+function triggerDownload(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 /**
  * Ekstrak semua tag {nama_variabel} dari file .docx (ArrayBuffer)
@@ -52,7 +58,7 @@ export function renderDocxTemplate(arrayBuffer, payload) {
 }
 
 export function downloadGeneratedDocx(arrayBuffer, payload, fileName) {
-  saveAs(renderDocxTemplate(arrayBuffer, payload), fileName);
+  triggerDownload(renderDocxTemplate(arrayBuffer, payload), fileName);
 }
 
 /**
@@ -132,5 +138,5 @@ export function generateSampleTemplateBlob(jenis = { kode: 'SPm', nama_jenis: 'S
 
 export function downloadSampleTemplate(jenis) {
   const blob = generateSampleTemplateBlob(jenis);
-  saveAs(blob, `Template_${jenis.kode}_${jenis.nama_jenis.replace(/\s+/g, '_')}.docx`);
+  triggerDownload(blob, `Template_${jenis.kode}_${jenis.nama_jenis.replace(/\s+/g, '_')}.docx`);
 }

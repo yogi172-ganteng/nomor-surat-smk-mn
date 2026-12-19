@@ -10,7 +10,8 @@
 | Normalisasi link `wa.me` (`08...` → `62...`), tanggal lokal WITA (`getLocalTodayDate`), paginasi `surat_keluar`, dan trigger rate-limit `permohonan_surat` | Terkunci (rilis terbaru) | `npm test` |
 
 ## Status Terakhir (Production `origin/main`)
-- **Rilis terbaru** (2026-12-19) — Terapkan seluruh Must Fix `/ponytail-audit` (#1–#6): normalisasi `wa.me` `08...` → `62...`, honeypot + cooldown 60 dtk + trigger DB rate-limit/anti-duplikat `permohonan_surat`, tanggal lokal WITA (`getLocalTodayDate`), muat otomatis badge tab `Permohonan` saat admin login, cleanup file `.docx` lama/yatim di Storage, paginasi `surat_keluar` per 1.000 baris, plus `AGENTS.md`, `docs/*`, dan `npm test` (`tests/regression.test.mjs`, 5/5 pass).
+- **Rilis terbaru** (2026-12-19) — Terapkan Should Fix (#7–#9): pisah `PublicRequestPage.jsx` & `AuthScreen.jsx` dari `App.jsx` (-528 baris di `App.jsx`), satukan logika penomoran di `computeNomorSurat()`, hapus dead policy `"Admin hapus surat"` di `supabase_schema.sql`, ganti `file-saver` di `docxEngine.js` dengan helper download native, dan perluas `npm test` ke **7/7 pass** (termasuk `computeNomorSurat` & `extractVariablesFromDocx`).
+- **`a61a141`** (2026-12-19) — Terapkan seluruh Must Fix `/ponytail-audit` (#1–#6), plus `AGENTS.md`, `docs/*`, dan `npm test`.
 - **`abf5620`** (2026-12-19) — Perbaikan hasil `/audit-ui` (overflow `320px`, `<th>` `whitespace-nowrap`, target sentuh `>= 44px`, favicon inline SVG).
 - **`474d63d`** (2026-12-19) — Hapus footer `Status DB` dan modal config Supabase dari halaman login; kunci modal hanya untuk `isAdminUser`.
 - **`55d23cb`** (2026-12-19) — Form publik guru (`/?form=permohonan`), tab admin `Permohonan`, hardening RLS berbasis `role` & `aktif`, split `docxUtils.js`.

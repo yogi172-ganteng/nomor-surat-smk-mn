@@ -37,3 +37,28 @@ export function normalizeWhatsappNumber(raw) {
   if (!digits) return '';
   return digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
 }
+
+const ROMAWI = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+
+export function computeNomorSurat({ kodeJenis, tanggalSurat, existingSurat = [] }) {
+  if (!kodeJenis || !tanggalSurat) return null;
+  const [tahun, bulan] = tanggalSurat.split('-').map(Number);
+  if (!tahun || !bulan || bulan < 1 || bulan > 12) return null;
+
+  const semester = bulan >= 7 ? 'I' : 'II';
+  const bulanRomawi = ROMAWI[bulan - 1];
+  const maxUrut = existingSurat
+    .filter((s) => Number(s.tahun) === tahun)
+    .reduce((max, s) => Math.max(max, Number(s.nomor_urut || 0)), 0);
+  const nomorUrut = maxUrut + 1;
+  const urutStr = String(nomorUrut).padStart(Math.max(3, String(nomorUrut).length), '0');
+
+  return {
+    tahun,
+    bulan,
+    semester,
+    bulanRomawi,
+    nomorUrut,
+    nomorSuratLengkap: `${urutStr}/${kodeJenis}/SMK.MN/${semester}/${bulanRomawi}/${tahun}`,
+  };
+}

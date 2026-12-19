@@ -387,9 +387,6 @@ CREATE POLICY "Admin update arsip surat"
 ON public.surat_keluar FOR UPDATE TO authenticated
 USING (public.is_admin())
 WITH CHECK (public.is_admin());
-CREATE POLICY "Admin hapus surat"
-ON public.surat_keluar FOR DELETE TO authenticated
-USING (public.is_admin());
 
 DROP POLICY IF EXISTS "Kelola profil staf" ON public.profil_staf;
 DROP POLICY IF EXISTS "Staf lihat profil sendiri" ON public.profil_staf;
