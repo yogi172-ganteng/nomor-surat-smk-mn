@@ -35,6 +35,11 @@ import {
 } from './utils/supabaseClient';
 import { createAppAdapter } from './utils/appAdapter';
 import {
+  downloadLetterDocx,
+  downloadSampleLetter,
+  uploadLetterTemplate,
+} from './utils/documentPipeline';
+import {
   computeNomorSurat,
   formatTanggalIndo,
   getLocalTodayDate,
@@ -323,53 +328,17 @@ export default function App() {
 
   const handleDownloadSampleTemplate = async (jenisObj) => {
     try {
-      const { downloadSampleTemplate } = await import('./utils/docxEngine');
-      downloadSampleTemplate(jenisObj);
+      await downloadSampleLetter(jenisObj);
     } catch (err) {
       console.error(err);
       showToast(`Gagal mengunduh template: ${err.message}`, 'error');
     }
   };
 
-  // Fungsi ambil ArrayBuffer template .docx
-  const getTemplateArrayBuffer = async (jenisObj) => {
-    const stored = await adapter.templates.download(jenisObj);
-    if (stored) return stored;
-
-    const { generateSampleTemplateBlob } = await import('./utils/docxEngine');
-    const sampleBlob = generateSampleTemplateBlob(jenisObj);
-    return await sampleBlob.arrayBuffer();
-  };
-
   // Fungsi generate & download file Word (.docx) dari data surat_keluar
   const handleGenerateDocxFromRow = async (suratRow) => {
     try {
-      const jenisObj = jenisList.find((j) => j.kode === suratRow.kode_jenis) || {
-        kode: suratRow.kode_jenis,
-        nama_jenis: suratRow.kode_jenis,
-      };
-
-      const templateBuffer = await getTemplateArrayBuffer(jenisObj);
-
-      const payload = {
-        ...(suratRow.data_variabel || {}),
-        nomor_surat: suratRow.nomor_surat_lengkap,
-        tanggal_surat: suratRow.tanggal_surat,
-        tanggal_indo: formatTanggalIndo(suratRow.tanggal_surat),
-        perihal: suratRow.perihal,
-        tujuan: suratRow.tujuan,
-        kode_jenis: suratRow.kode_jenis,
-        nama_jenis: jenisObj.nama_jenis,
-        semester: suratRow.semester,
-        bulan_romawi: suratRow.bulan_romawi,
-        tahun: suratRow.tahun,
-      };
-
-      const safeNomor = suratRow.nomor_surat_lengkap.replace(/\//g, '-');
-      const fileName = `${safeNomor}_${suratRow.perihal.slice(0, 30).replace(/[^a-zA-Z0-9]/g, '_')}.docx`;
-
-      const { downloadGeneratedDocx } = await import('./utils/docxEngine');
-      downloadGeneratedDocx(templateBuffer, payload, fileName);
+      const fileName = await downloadLetterDocx(suratRow, jenisList, adapter.templates);
       showToast(`File Word (${fileName}) berhasil di-generate!`);
     } catch (err) {
       console.error(err);
@@ -421,11 +390,7 @@ export default function App() {
   const handleUploadTemplateDocx = async (jenisObj, file) => {
     if (!file) return;
     try {
-      const arrayBuffer = await file.arrayBuffer();
-      const { extractVariablesFromDocx } = await import('./utils/docxEngine');
-      const detectedVars = extractVariablesFromDocx(arrayBuffer);
-
-      await adapter.templates.upload(jenisObj, file, arrayBuffer, detectedVars);
+      const { detectedVars } = await uploadLetterTemplate(jenisObj, file, adapter.templates);
       await fetchAllData();
       showToast(
         `Template ${file.name} berhasil dipasang! Terdeteksi ${detectedVars.length} variabel tambahan: ${

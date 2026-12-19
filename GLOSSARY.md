@@ -6,3 +6,4 @@
 - **Profil Staf**: Rekor identitas, jabatan, status `aktif`, dan peran (`admin` / `staff`) yang terhubung ke akun autentikasi.
 - **Template .docx**: File Microsoft Word berisi placeholder `{variabel}` di bucket private `surat` yang dirender menjadi draf surat siap unduh.
 - **App Adapter**: *Module* tunggal di balik *persistence & auth seam* ([src/utils/appAdapter.js](src/utils/appAdapter.js)) dengan dua *adapter* nyata: **Supabase Adapter** (produksi) dan **Local Simulation Adapter** (`localStorage` / in-memory).
+- **Document Pipeline**: *Module* dalam ([src/utils/documentPipeline.js](src/utils/documentPipeline.js)) yang mengorkestrasi fallback template 3-tier, perakitan payload, sanitasi nama file, upload template, dan lazy-render `.docx` di balik *template storage adapter seam*.

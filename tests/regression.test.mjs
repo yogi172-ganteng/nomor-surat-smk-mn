@@ -9,11 +9,16 @@ import {
   getLocalTodayDate,
   normalizeWhatsappNumber,
 } from '../src/utils/docxUtils.js';
+import PizZip from 'pizzip';
 import {
   extractVariablesFromDocx,
   generateSampleTemplateBlob,
 } from '../src/utils/docxEngine.js';
 import { createLocalAdapter } from '../src/utils/appAdapter.js';
+import {
+  renderLetterDocx,
+  uploadLetterTemplate,
+} from '../src/utils/documentPipeline.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
@@ -159,6 +164,41 @@ test('Persistence & Auth Seam: in-memory adapter handles auth, surat, cascade re
   assert.equal((await adapter.auth.getSessionUser()).user, null);
 });
 
+test('Document Pipeline: renders docx with fallback, sanitizes filename, and uploads template', async () => {
+  const adapter = createLocalAdapter(createMemoryStorage());
+  const { jenisList } = await adapter.loadDashboardData();
+  const suratRow = {
+    nomor_surat_lengkap: '007/SPm/SMK.MN/I/XII/2026',
+    kode_jenis: 'SPm',
+    tanggal_surat: '2026-12-19',
+    semester: 'I',
+    bulan_romawi: 'XII',
+    tahun: 2026,
+    perihal: 'Izin Praktik / Kapal #1',
+    tujuan: 'KSOP Kupang',
+    data_variabel: { nama_taruna: 'Budi Santoso', nis: '202601' },
+  };
+
+  // Fallback to sample template when storage has no uploaded binary
+  const { blob, fileName } = await renderLetterDocx(suratRow, jenisList, adapter.templates);
+  assert.equal(fileName, '007-SPm-SMK.MN-I-XII-2026_Izin_Praktik___Kapal__1.docx');
+
+  const renderedZip = new PizZip(await blob.arrayBuffer());
+  const xml = renderedZip.file('word/document.xml').asText();
+  assert.match(xml, /007\/SPm\/SMK\.MN\/I\/XII\/2026/);
+  assert.match(xml, /Budi Santoso/);
+  assert.match(xml, /19 Desember 2026/);
+
+  // Upload custom template & verify detected variables persist
+  const spm = jenisList.find((j) => j.kode === 'SPm');
+  const fakeFile = generateSampleTemplateBlob(spm);
+  fakeFile.name = 'Template_SPm_Custom.docx';
+  const { detectedVars } = await uploadLetterTemplate(spm, fakeFile, adapter.templates);
+  assert.ok(detectedVars.includes('nama_taruna'));
+  const cachedBuf = await adapter.templates.download(spm);
+  assert.ok(cachedBuf instanceof ArrayBuffer);
+});
+
 test('Locked Scope: login screen never exposes Supabase status or config modal', () => {
   for (const src of [appSrc, authSrc]) {
     assert.doesNotMatch(src, /Atur Koneksi Supabase/);
@@ -169,9 +209,10 @@ test('Locked Scope: login screen never exposes Supabase status or config modal',
   assert.match(appSrc, /\{isAdminUser && showConfigModal && \(/);
 });
 
-test('Locked Scope: callers cross persistence seam without direct getSupabaseClient', () => {
+test('Locked Scope: callers cross persistence and document seams directly', () => {
   assert.doesNotMatch(appSrc, /getSupabaseClient/);
   assert.doesNotMatch(publicSrc, /getSupabaseClient/);
+  assert.doesNotMatch(appSrc, /docxEngine/);
   assert.doesNotMatch(appSrc, /todayStr\s*=\s*new Date\(\)\.toISOString\(\)/);
   assert.match(appSrc, /normalizeWhatsappNumber\(request\.nomor_whatsapp\)/);
   assert.match(adapterSrc, /\.range\(from,\s*from \+ pageSize - 1\)/);
