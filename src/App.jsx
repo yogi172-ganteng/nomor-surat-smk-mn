@@ -63,16 +63,9 @@ export default function App() {
   // Auth State
   const [currentUser, setCurrentUser] = useState(null); // { id, email, nama_lengkap, jabatan }
   const [authChecking, setAuthChecking] = useState(true);
-  const [authMode, setAuthMode] = useState(() =>
-    new URLSearchParams(window.location.hash.slice(1)).get('type') === 'recovery'
-      ? 'update_password'
-      : 'login'
+  const [isRecoveryMode, setIsRecoveryMode] = useState(
+    () => new URLSearchParams(window.location.hash.slice(1)).get('type') === 'recovery'
   );
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [authLoading, setAuthLoading] = useState(false);
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
 
   // Supabase config modal state
   const [sbUrl, setSbUrl] = useState('');
@@ -151,7 +144,7 @@ export default function App() {
     const cfg = getSupabaseConfig();
     setSbUrl(cfg.url);
     setSbAnon(cfg.anonKey);
-    const unsubscribe = adapter.auth.onRecovery(() => setAuthMode('update_password'));
+    const unsubscribe = adapter.auth.onRecovery(() => setIsRecoveryMode(true));
 
     const initAuth = async () => {
       setAuthChecking(true);
@@ -201,83 +194,9 @@ export default function App() {
     }
   }, [isAdminUser, adapter]);
 
-  // Handle login for registered accounts only.
-  const handleAuthSubmit = async (e) => {
-    e.preventDefault();
-    if (!loginEmail.trim() || !loginPassword.trim()) {
-      showToast('Email dan Password wajib diisi.', 'error');
-      return;
-    }
-    setAuthLoading(true);
-    try {
-      const { user, inactive } = await adapter.auth.signIn(loginEmail, loginPassword);
-      if (inactive || !user) {
-        setCurrentUser(null);
-        showToast('Akun belum diaktifkan. Hubungi administrator.', 'error');
-        return;
-      }
-      setCurrentUser(user);
-      await fetchAllData();
-      showToast(
-        adapter.mode === 'supabase'
-          ? 'Berhasil masuk!'
-          : `Masuk sebagai ${user.nama_lengkap} (Mode Simulasi)`
-      );
-    } catch (err) {
-      showToast(`Gagal autentikasi: ${err.message}`, 'error');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handlePasswordResetRequest = async (e) => {
-    e.preventDefault();
-    if (!loginEmail.trim()) {
-      showToast('Masukkan email akun Anda.', 'error');
-      return;
-    }
-
-    setAuthLoading(true);
-    try {
-      await adapter.auth.requestPasswordReset(loginEmail, window.location.origin);
-      setAuthMode('login');
-      showToast('Jika email terdaftar, tautan pemulihan password akan dikirim.');
-    } catch (err) {
-      showToast(`Gagal meminta tautan pemulihan: ${err.message}`, 'error');
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handlePasswordUpdate = async (e) => {
-    e.preventDefault();
-    if (newPassword.length < 6) {
-      showToast('Password baru minimal 6 karakter.', 'error');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      showToast('Konfirmasi password tidak cocok.', 'error');
-      return;
-    }
-
-    setAuthLoading(true);
-    try {
-      const { signOutError } = await adapter.auth.updatePassword(newPassword);
-      setCurrentUser(null);
-      setNewPassword('');
-      setConfirmPassword('');
-      setAuthMode('login');
-      showToast(
-        signOutError
-          ? `Password berhasil diubah, tetapi sesi belum ditutup: ${signOutError.message}`
-          : 'Password berhasil diubah. Silakan masuk dengan password baru.',
-        signOutError ? 'error' : 'success'
-      );
-    } catch (err) {
-      showToast(`Gagal mengubah password: ${err.message}`, 'error');
-    } finally {
-      setAuthLoading(false);
-    }
+  const handleAuthenticated = async (user) => {
+    setCurrentUser(user);
+    await fetchAllData();
   };
 
   // Handle Logout
@@ -538,25 +457,19 @@ export default function App() {
   // =========================================================================
   // TAMPILAN HALAMAN LOGIN (JIKA STAF BELUM LOGIN)
   // =========================================================================
-  if (authMode === 'update_password' || (!authChecking && !currentUser)) {
+  if (isRecoveryMode || (!authChecking && !currentUser)) {
     return (
       <AuthScreen
-        authMode={authMode}
-        setAuthMode={setAuthMode}
-        authLoading={authLoading}
+        adapter={adapter}
+        isRecoveryMode={isRecoveryMode}
+        onRecoveryComplete={() => {
+          setCurrentUser(null);
+          setIsRecoveryMode(false);
+        }}
         authChecking={authChecking}
-        loginEmail={loginEmail}
-        setLoginEmail={setLoginEmail}
-        loginPassword={loginPassword}
-        setLoginPassword={setLoginPassword}
-        newPassword={newPassword}
-        setNewPassword={setNewPassword}
-        confirmPassword={confirmPassword}
-        setConfirmPassword={setConfirmPassword}
-        onAuthSubmit={handleAuthSubmit}
-        onPasswordResetRequest={handlePasswordResetRequest}
-        onPasswordUpdate={handlePasswordUpdate}
+        onAuthenticated={handleAuthenticated}
         toast={toast}
+        showToast={showToast}
       />
     );
   }

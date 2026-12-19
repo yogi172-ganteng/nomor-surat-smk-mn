@@ -206,6 +206,7 @@ test('Locked Scope: login screen never exposes Supabase status or config modal',
     assert.doesNotMatch(src, /Modal Pengaturan Koneksi Supabase di Halaman Login/);
   }
   assert.doesNotMatch(authSrc, /showConfigModal|saveSupabaseConfig/);
+  assert.doesNotMatch(appSrc, /handleAuthSubmit|handlePasswordResetRequest|handlePasswordUpdate/);
   assert.match(appSrc, /\{isAdminUser && showConfigModal && \(/);
 });
 

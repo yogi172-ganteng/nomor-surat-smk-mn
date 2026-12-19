@@ -2,26 +2,101 @@ import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock } from 'lucide-react';
 
 export default function AuthScreen({
-  authMode,
-  setAuthMode,
-  authLoading,
+  adapter,
+  isRecoveryMode,
+  onRecoveryComplete,
   authChecking,
-  loginEmail,
-  setLoginEmail,
-  loginPassword,
-  setLoginPassword,
-  newPassword,
-  setNewPassword,
-  confirmPassword,
-  setConfirmPassword,
-  onAuthSubmit,
-  onPasswordResetRequest,
-  onPasswordUpdate,
+  onAuthenticated,
   toast,
+  showToast,
 }) {
+  const [subMode, setSubMode] = useState('login'); // 'login' | 'forgot_password'
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [loading, setLoading] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+
+  const activeMode = isRecoveryMode ? 'update_password' : subMode;
+
+  const handleAuthSubmit = async (e) => {
+    e.preventDefault();
+    if (!email.trim() || !password.trim()) {
+      showToast('Email dan Password wajib diisi.', 'error');
+      return;
+    }
+    setLoading(true);
+    try {
+      const { user, inactive } = await adapter.auth.signIn(email, password);
+      if (inactive || !user) {
+        showToast('Akun belum diaktifkan. Hubungi administrator.', 'error');
+        return;
+      }
+      await onAuthenticated(user);
+      showToast(
+        adapter.mode === 'supabase'
+          ? 'Berhasil masuk!'
+          : `Masuk sebagai ${user.nama_lengkap} (Mode Simulasi)`
+      );
+    } catch (err) {
+      showToast(`Gagal autentikasi: ${err.message}`, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePasswordResetRequest = async (e) => {
+    e.preventDefault();
+    if (!email.trim()) {
+      showToast('Masukkan email akun Anda.', 'error');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await adapter.auth.requestPasswordReset(email, window.location.origin);
+      setSubMode('login');
+      showToast('Jika email terdaftar, tautan pemulihan password akan dikirim.');
+    } catch (err) {
+      showToast(`Gagal meminta tautan pemulihan: ${err.message}`, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePasswordUpdate = async (e) => {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      showToast('Password baru minimal 6 karakter.', 'error');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showToast('Konfirmasi password tidak cocok.', 'error');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const { signOutError } = await adapter.auth.updatePassword(newPassword);
+      setNewPassword('');
+      setConfirmPassword('');
+      setSubMode('login');
+      onRecoveryComplete();
+      showToast(
+        signOutError
+          ? `Password berhasil diubah, tetapi sesi belum ditutup: ${signOutError.message}`
+          : 'Password berhasil diubah. Silakan masuk dengan password baru.',
+        signOutError ? 'error' : 'success'
+      );
+    } catch (err) {
+      showToast(`Gagal mengubah password: ${err.message}`, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4">
@@ -57,13 +132,13 @@ export default function AuthScreen({
           </div>
         </div>
 
-        {authMode === 'update_password' ? (
+        {activeMode === 'update_password' ? (
           <>
             <h2 className="text-lg font-bold text-slate-900 mb-1">Buat Password Baru</h2>
             <p className="text-sm text-slate-500 mb-5">
               Masukkan password baru untuk akun Anda.
             </p>
-            <form onSubmit={onPasswordUpdate} className="space-y-4">
+            <form onSubmit={handlePasswordUpdate} className="space-y-4">
               <div>
                 <label htmlFor="new-password" className="block text-xs font-semibold text-slate-700 mb-1">
                   Password Baru *
@@ -128,21 +203,21 @@ export default function AuthScreen({
               </div>
               <button
                 type="submit"
-                disabled={authLoading || authChecking}
+                disabled={loading || authChecking}
                 className="w-full min-h-11 flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-xs transition cursor-pointer"
               >
                 <Lock className="w-4 h-4" />
-                {authLoading ? 'Menyimpan...' : 'Simpan Password Baru'}
+                {loading ? 'Menyimpan...' : 'Simpan Password Baru'}
               </button>
             </form>
           </>
-        ) : authMode === 'forgot_password' ? (
+        ) : activeMode === 'forgot_password' ? (
           <>
             <h2 className="text-lg font-bold text-slate-900 mb-1">Lupa Password</h2>
             <p className="text-sm text-slate-500 mb-5">
               Kami akan mengirim tautan pemulihan jika email terdaftar.
             </p>
-            <form onSubmit={onPasswordResetRequest} className="space-y-4">
+            <form onSubmit={handlePasswordResetRequest} className="space-y-4">
               <div>
                 <label htmlFor="recovery-email" className="block text-xs font-semibold text-slate-700 mb-1">
                   Email Akun *
@@ -152,22 +227,22 @@ export default function AuthScreen({
                   type="email"
                   autoComplete="email"
                   placeholder="nama@smkmn.sch.id"
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
                   required
                 />
               </div>
               <button
                 type="submit"
-                disabled={authLoading}
+                disabled={loading}
                 className="w-full min-h-11 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-xs transition cursor-pointer"
               >
-                {authLoading ? 'Mengirim...' : 'Kirim Tautan Pemulihan'}
+                {loading ? 'Mengirim...' : 'Kirim Tautan Pemulihan'}
               </button>
               <button
                 type="button"
-                onClick={() => setAuthMode('login')}
+                onClick={() => setSubMode('login')}
                 className="w-full min-h-11 text-sky-600 hover:underline font-medium text-sm py-2"
               >
                 Kembali ke login
@@ -175,7 +250,7 @@ export default function AuthScreen({
             </form>
           </>
         ) : (
-          <form onSubmit={onAuthSubmit} className="space-y-4">
+          <form onSubmit={handleAuthSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Email *
@@ -183,8 +258,8 @@ export default function AuthScreen({
               <input
                 type="email"
                 placeholder="nama@smkmn.sch.id"
-                value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
                 required
               />
@@ -198,8 +273,8 @@ export default function AuthScreen({
                 <input
                   type={showLoginPassword ? 'text' : 'password'}
                   placeholder="Minimal 6 karakter"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
                   className="w-full h-11 rounded-xl border border-slate-300 px-3.5 pr-12 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
                   required
                 />
@@ -219,32 +294,28 @@ export default function AuthScreen({
               </div>
             </div>
 
-            {authMode === 'login' && (
-              <button
-                type="button"
-                onClick={() => setAuthMode('forgot_password')}
-                className="inline-flex min-h-11 items-center text-sm text-sky-600 hover:underline font-medium"
-              >
-                Lupa password?
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setSubMode('forgot_password')}
+              className="inline-flex min-h-11 items-center text-sm text-sky-600 hover:underline font-medium"
+            >
+              Lupa password?
+            </button>
 
             <button
               type="submit"
-              disabled={authLoading}
+              disabled={loading}
               className="w-full min-h-11 flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-xs transition cursor-pointer"
             >
               <Lock className="w-4 h-4" />
-              {authLoading ? 'Memproses...' : 'Masuk ke Aplikasi'}
+              {loading ? 'Memproses...' : 'Masuk ke Aplikasi'}
             </button>
-            {authMode === 'login' && (
-              <a
-                href="/?form=permohonan"
-                className="block min-h-11 pt-3 text-center text-sm font-medium text-sky-700 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
-              >
-                Guru umum? Ajukan permohonan surat
-              </a>
-            )}
+            <a
+              href="/?form=permohonan"
+              className="block min-h-11 pt-3 text-center text-sm font-medium text-sky-700 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+            >
+              Guru umum? Ajukan permohonan surat
+            </a>
           </form>
         )}
       </div>
