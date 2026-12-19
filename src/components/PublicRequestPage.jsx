@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
-import { getSupabaseClient } from '../utils/supabaseClient';
+import { createAppAdapter } from '../utils/appAdapter';
 
 const PUBLIC_REQUEST_TYPES = [
   'Surat Permohonan',
@@ -27,7 +27,7 @@ const EMPTY_PUBLIC_REQUEST = {
 const PUBLIC_REQUEST_COOLDOWN_MS = 60_000;
 const PUBLIC_REQUEST_COOLDOWN_KEY = 'smk_mn_last_public_request_ts';
 
-export default function PublicRequestPage({ todayStr, toast, showToast }) {
+export default function PublicRequestPage({ adapter, todayStr, toast, showToast }) {
   const [publicRequest, setPublicRequest] = useState(EMPTY_PUBLIC_REQUEST);
   const [publicRequestSubmitting, setPublicRequestSubmitting] = useState(false);
   const [publicRequestSubmitted, setPublicRequestSubmitted] = useState(false);
@@ -47,11 +47,7 @@ export default function PublicRequestPage({ todayStr, toast, showToast }) {
       return;
     }
 
-    const client = getSupabaseClient();
-    if (!client) {
-      showToast('Form belum terhubung ke Supabase.', 'error');
-      return;
-    }
+    const activeAdapter = adapter || createAppAdapter();
 
     const payload = {
       nama_lengkap: publicRequest.nama_lengkap.trim(),
@@ -68,8 +64,7 @@ export default function PublicRequestPage({ todayStr, toast, showToast }) {
 
     setPublicRequestSubmitting(true);
     try {
-      const { error } = await client.from('permohonan_surat').insert(payload);
-      if (error) throw error;
+      await activeAdapter.permohonan.submit(payload);
       sessionStorage.setItem(PUBLIC_REQUEST_COOLDOWN_KEY, String(Date.now()));
       setPublicRequestSubmitted(true);
       setPublicRequest(EMPTY_PUBLIC_REQUEST);

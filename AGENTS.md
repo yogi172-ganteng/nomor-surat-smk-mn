@@ -4,6 +4,7 @@ Ikuti pointer di bawah sesuai tugas. Jangan menduplikasi isi dokumen ini ke temp
 
 ## Context Pointers
 
+- **Kosakata domain & istilah module** → baca [GLOSSARY.md](GLOSSARY.md) sebelum menamai module atau seam baru.
 - **Konteks produk, role, deploy, & gotcha lapangan** → baca [docs/KONTEKS.md](docs/KONTEKS.md) sebelum mengubah alur auth, env, atau deploy.
 - **Kontrak data, RLS, format nomor surat, & matriks edge-case** → baca [docs/TECH_SPEC.md](docs/TECH_SPEC.md) sebelum mengubah SQL, penomoran, template `.docx`, atau form.
 - **Riwayat commit, bug yang pernah terjadi, & log anti-circular debug** → baca [docs/PROGRES.md](docs/PROGRES.md) sebelum mulai debugging atau refactor, dan perbarui setelah perubahan selesai.

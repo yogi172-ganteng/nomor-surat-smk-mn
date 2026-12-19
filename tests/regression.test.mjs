@@ -13,12 +13,24 @@ import {
   extractVariablesFromDocx,
   generateSampleTemplateBlob,
 } from '../src/utils/docxEngine.js';
+import { createLocalAdapter } from '../src/utils/appAdapter.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const appSrc = fs.readFileSync(path.join(ROOT, 'src/App.jsx'), 'utf8');
 const authSrc = fs.readFileSync(path.join(ROOT, 'src/components/AuthScreen.jsx'), 'utf8');
+const publicSrc = fs.readFileSync(path.join(ROOT, 'src/components/PublicRequestPage.jsx'), 'utf8');
+const adapterSrc = fs.readFileSync(path.join(ROOT, 'src/utils/appAdapter.js'), 'utf8');
 const htmlSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const sqlSrc = fs.readFileSync(path.join(ROOT, 'supabase_schema.sql'), 'utf8');
+
+function createMemoryStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+  };
+}
 
 test('normalizeWhatsappNumber converts local 08... to 62... for wa.me', () => {
   assert.equal(normalizeWhatsappNumber('0812-3456-7890'), '6281234567890');
@@ -80,6 +92,73 @@ test('extractVariablesFromDocx extracts custom tags and filters reserved vars', 
   );
 });
 
+test('Persistence & Auth Seam: in-memory adapter handles auth, surat, cascade rename, permohonan, and staf', async () => {
+  const adapter = createLocalAdapter(createMemoryStorage());
+
+  // Auth lifecycle
+  assert.equal((await adapter.auth.getSessionUser()).user, null);
+  const { user } = await adapter.auth.signIn('staf@smkmn.sch.id', 'secret');
+  assert.equal(user.email, 'staf@smkmn.sch.id');
+  assert.equal((await adapter.auth.getSessionUser()).user.id, user.id);
+
+  // Create surat + archive link
+  const created = await adapter.surat.create({
+    kode_jenis: 'SPm',
+    tanggal_surat: '2026-12-19',
+    perihal: 'Izin Praktik',
+    tujuan: 'KSOP Kupang',
+    data_variabel: { nama_taruna: 'Budi' },
+    nama_pembuat: user.nama_lengkap,
+  });
+  assert.equal(created.nomor_surat_lengkap, '001/SPm/SMK.MN/I/XII/2026');
+  await adapter.surat.updateArchiveLink(created.id, 'https://drive.google.com/file/d/abc');
+
+  // Rename kode_jenis cascades to existing surat_keluar & rejects duplicate code
+  const { jenisList } = await adapter.loadDashboardData();
+  const spm = jenisList.find((j) => j.kode === 'SPm');
+  await adapter.jenis.save({
+    id: spm.id,
+    oldKode: 'SPm',
+    kode: 'SPmX',
+    nama_jenis: 'Surat Permohonan Khusus',
+    variabel_template: ['nama_taruna'],
+  });
+  await assert.rejects(
+    () =>
+      adapter.jenis.save({
+        kode: 'spmx',
+        nama_jenis: 'Duplikat',
+        variabel_template: [],
+      }),
+    /sudah ada/
+  );
+
+  const afterRename = await adapter.loadDashboardData();
+  assert.equal(afterRename.suratList[0].kode_jenis, 'SPmX');
+  assert.equal(afterRename.suratList[0].file_arsip_path, 'https://drive.google.com/file/d/abc');
+
+  // Public request submit & list
+  await adapter.permohonan.submit({
+    nama_lengkap: 'Ibu Ani',
+    jabatan: 'Guru Matematika',
+    jenis_surat: 'Surat Tugas',
+    jenis_surat_lainnya: null,
+    keterangan: 'Pendampingan lomba',
+    tanggal_dibutuhkan: '2026-12-20',
+    nomor_whatsapp: '081234567890',
+  });
+  const reqs = await adapter.permohonan.list();
+  assert.equal(reqs.length, 1);
+  assert.equal(reqs[0].nama_lengkap, 'Ibu Ani');
+
+  // Remove staff & sign out
+  await adapter.staf.remove(user.id);
+  const afterRemove = await adapter.loadDashboardData();
+  assert.equal(afterRemove.stafList.some((s) => s.id === user.id), false);
+  await adapter.auth.signOut();
+  assert.equal((await adapter.auth.getSessionUser()).user, null);
+});
+
 test('Locked Scope: login screen never exposes Supabase status or config modal', () => {
   for (const src of [appSrc, authSrc]) {
     assert.doesNotMatch(src, /Atur Koneksi Supabase/);
@@ -90,10 +169,12 @@ test('Locked Scope: login screen never exposes Supabase status or config modal',
   assert.match(appSrc, /\{isAdminUser && showConfigModal && \(/);
 });
 
-test('Locked Scope: local date helper, pagination, and wa.me normalization stay wired', () => {
+test('Locked Scope: callers cross persistence seam without direct getSupabaseClient', () => {
+  assert.doesNotMatch(appSrc, /getSupabaseClient/);
+  assert.doesNotMatch(publicSrc, /getSupabaseClient/);
   assert.doesNotMatch(appSrc, /todayStr\s*=\s*new Date\(\)\.toISOString\(\)/);
   assert.match(appSrc, /normalizeWhatsappNumber\(request\.nomor_whatsapp\)/);
-  assert.match(appSrc, /\.range\(from,\s*from \+ pageSize - 1\)/);
+  assert.match(adapterSrc, /\.range\(from,\s*from \+ pageSize - 1\)/);
 });
 
 test('Locked Scope: mobile Agenda select guard, favicon, and SQL RLS/policies stay clean', () => {

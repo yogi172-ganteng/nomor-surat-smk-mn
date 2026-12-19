@@ -30,21 +30,10 @@ import {
 import PublicRequestPage from './components/PublicRequestPage';
 import AuthScreen from './components/AuthScreen';
 import {
-  getSupabaseClient,
   getSupabaseConfig,
   saveSupabaseConfig,
 } from './utils/supabaseClient';
-import {
-  loadLocalJenis,
-  saveLocalJenis,
-  loadLocalSurat,
-  saveLocalSurat,
-  loadLocalStaf,
-  saveLocalStaf,
-  simulatePostgresInsertSurat,
-  setLocalTemplateBinary,
-  getLocalTemplateBinary,
-} from './utils/localSimulator';
+import { createAppAdapter } from './utils/appAdapter';
 import {
   computeNomorSurat,
   formatTanggalIndo,
@@ -54,7 +43,8 @@ import {
 } from './utils/docxUtils';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('buat'); // 'buat' | 'agenda' | 'master' | 'staf'
+  const [adapter, setAdapter] = useState(() => createAppAdapter());
+  const [activeTab, setActiveTab] = useState('buat'); // 'buat' | 'agenda' | 'master' | 'staf' | 'permohonan'
   const [jenisList, setJenisList] = useState([]);
   const [suratList, setSuratList] = useState([]);
   const [stafList, setStafList] = useState([]);
@@ -117,106 +107,33 @@ export default function App() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  // Load profil and role for the authenticated Supabase user
-  const resolveUserProfile = async (client, sbUser) => {
-    if (!sbUser) {
-      setCurrentUser(null);
-      return false;
-    }
-
-    const { data: prof, error } = await client
-      .from('profil_staf')
-      .select('id, email, nama_lengkap, jabatan, aktif, role')
-      .eq('id', sbUser.id)
-      .maybeSingle();
-    if (error) throw error;
-
-    if (!prof || !prof.aktif) {
-      setCurrentUser(null);
-      await client.auth.signOut({ scope: 'local' });
-      showToast('Akun belum diaktifkan. Hubungi administrator.', 'error');
-      return false;
-    }
-
-    setCurrentUser({
-      id: sbUser.id,
-      email: prof.email,
-      nama_lengkap: prof.nama_lengkap,
-      jabatan: prof.jabatan,
-      role: prof.role,
-    });
-    return true;
-  };
-
   // Load initial config & data
-  const fetchAllData = async () => {
+  const fetchAllData = async (targetAdapter = adapter) => {
     setLoading(true);
-    const client = getSupabaseClient();
-    if (client) {
-      try {
-        const fetchAllSuratRows = async () => {
-          const pageSize = 1000;
-          const allRows = [];
-          for (let page = 0; page < 10; page += 1) {
-            const from = page * pageSize;
-            const { data, error } = await client
-              .from('surat_keluar')
-              .select('*')
-              .order('tahun', { ascending: false })
-              .order('nomor_urut', { ascending: false })
-              .range(from, from + pageSize - 1);
-            if (error) throw error;
-            if (!data?.length) break;
-            allRows.push(...data);
-            if (data.length < pageSize) break;
-          }
-          return allRows;
-        };
-
-        const [
-          { data: jData, error: jErr },
-          sData,
-          { data: pData, error: pErr },
-        ] = await Promise.all([
-          client.from('jenis_surat').select('*').order('created_at', { ascending: true }),
-          fetchAllSuratRows(),
-          client.from('profil_staf').select('*').order('created_at', { ascending: true }),
-        ]);
-        if (jErr) throw jErr;
-        if (pErr) throw pErr;
-        setJenisList(jData || []);
-        setSuratList(sData || []);
-        setStafList(pData || []);
-        setIsSupabaseConnected(true);
-        if (jData?.length > 0 && !jData.some((j) => j.kode === kodeJenis && j.aktif)) {
-          const firstActive = jData.find((j) => j.aktif);
-          if (firstActive) setKodeJenis(firstActive.kode);
-        }
-      } catch (err) {
-        console.error('Supabase error:', err);
-        showToast(`Gagal memuat data Supabase: ${err.message}`, 'error');
-        setIsSupabaseConnected(false);
+    try {
+      const { jenisList: jData, suratList: sData, stafList: pData } =
+        await targetAdapter.loadDashboardData();
+      setJenisList(jData);
+      setSuratList(sData);
+      setStafList(pData);
+      setIsSupabaseConnected(targetAdapter.mode === 'supabase');
+      if (jData.length > 0 && !jData.some((j) => j.kode === kodeJenis && j.aktif)) {
+        const firstActive = jData.find((j) => j.aktif);
+        if (firstActive) setKodeJenis(firstActive.kode);
       }
-    } else {
+    } catch (err) {
+      console.error('Data load error:', err);
+      showToast(`Gagal memuat data Supabase: ${err.message}`, 'error');
       setIsSupabaseConnected(false);
-      setJenisList(loadLocalJenis());
-      setSuratList(loadLocalSurat());
-      setStafList(loadLocalStaf());
     }
     setLoading(false);
   };
 
-  const fetchPermohonan = async () => {
+  const fetchPermohonan = async (targetAdapter = adapter) => {
     setPermohonanLoading(true);
     try {
-      const client = getSupabaseClient();
-      if (!client) throw new Error('Koneksi Supabase belum diatur.');
-      const { data, error } = await client
-        .from('permohonan_surat')
-        .select('*')
-        .order('created_at', { ascending: false });
-      if (error) throw error;
-      setPermohonanList(data || []);
+      const data = await targetAdapter.permohonan.list();
+      setPermohonanList(data);
     } catch (err) {
       showToast(`Gagal memuat permohonan: ${err.message}`, 'error');
     } finally {
@@ -229,47 +146,34 @@ export default function App() {
     const cfg = getSupabaseConfig();
     setSbUrl(cfg.url);
     setSbAnon(cfg.anonKey);
-    let authSubscription;
+    const unsubscribe = adapter.auth.onRecovery(() => setAuthMode('update_password'));
 
     const initAuth = async () => {
       setAuthChecking(true);
-      const client = getSupabaseClient();
-      if (client) {
-        const {
-          data: { subscription },
-        } = client.auth.onAuthStateChange((event) => {
-          if (event === 'PASSWORD_RECOVERY') setAuthMode('update_password');
-        });
-        authSubscription = subscription;
-        try {
-          const {
-            data: { session },
-          } = await client.auth.getSession();
-          if (session?.user) {
-            if (await resolveUserProfile(client, session.user)) {
-              await fetchAllData();
-            }
-          } else {
-            setCurrentUser(null);
-          }
-        } catch (err) {
+      try {
+        const { user, inactive } = await adapter.auth.getSessionUser();
+        if (inactive) {
           setCurrentUser(null);
-          showToast(`Gagal memuat profil akun: ${err.message}`, 'error');
+          showToast('Akun belum diaktifkan. Hubungi administrator.', 'error');
+        } else if (user) {
+          setCurrentUser(user);
+          await fetchAllData(adapter);
+        } else {
+          setCurrentUser(null);
+          if (adapter.mode === 'local') {
+            await fetchAllData(adapter);
+          }
         }
-      } else {
-        // Mode simulasi lokal: cek apakah sudah login lokal
-        const savedLocalUser = localStorage.getItem('smk_mn_local_user');
-        if (savedLocalUser) {
-          setCurrentUser(JSON.parse(savedLocalUser));
-        }
-        await fetchAllData();
+      } catch (err) {
+        setCurrentUser(null);
+        showToast(`Gagal memuat profil akun: ${err.message}`, 'error');
       }
       setAuthChecking(false);
     };
 
     initAuth();
-    return () => authSubscription?.unsubscribe();
-  }, []);
+    return () => unsubscribe();
+  }, [adapter]);
 
   // Local simulation has one seeded admin; Supabase roles come only from the protected profile row.
   const isAdminUser = useMemo(() => {
@@ -287,10 +191,10 @@ export default function App() {
   }, [isAdminUser, activeTab]);
 
   useEffect(() => {
-    if (isAdminUser && hasSupabaseConfig) {
+    if (isAdminUser) {
       fetchPermohonan();
     }
-  }, [isAdminUser, hasSupabaseConfig]);
+  }, [isAdminUser, adapter]);
 
   // Handle login for registered accounts only.
   const handleAuthSubmit = async (e) => {
@@ -301,38 +205,19 @@ export default function App() {
     }
     setAuthLoading(true);
     try {
-      const client = getSupabaseClient();
-      if (client) {
-        const { data, error } = await client.auth.signInWithPassword({
-          email: loginEmail.trim(),
-          password: loginPassword,
-        });
-        if (error) throw error;
-        if (!(await resolveUserProfile(client, data.user))) return;
-        await fetchAllData();
-        showToast('Berhasil masuk!');
-      } else {
-        // Login di Mode Simulasi Lokal
-        const list = loadLocalStaf();
-        let found = list.find(
-          (u) => u.email.toLowerCase() === loginEmail.trim().toLowerCase()
-        );
-        if (!found) {
-          found = {
-            id: crypto.randomUUID(),
-            email: loginEmail.trim(),
-            nama_lengkap: loginEmail.split('@')[0],
-            jabatan: 'Staf Tata Usaha',
-            aktif: true,
-            created_at: new Date().toISOString(),
-          };
-          saveLocalStaf([...list, found]);
-        }
-        localStorage.setItem('smk_mn_local_user', JSON.stringify(found));
-        setCurrentUser(found);
-        await fetchAllData();
-        showToast(`Masuk sebagai ${found.nama_lengkap} (Mode Simulasi)`);
+      const { user, inactive } = await adapter.auth.signIn(loginEmail, loginPassword);
+      if (inactive || !user) {
+        setCurrentUser(null);
+        showToast('Akun belum diaktifkan. Hubungi administrator.', 'error');
+        return;
       }
+      setCurrentUser(user);
+      await fetchAllData();
+      showToast(
+        adapter.mode === 'supabase'
+          ? 'Berhasil masuk!'
+          : `Masuk sebagai ${user.nama_lengkap} (Mode Simulasi)`
+      );
     } catch (err) {
       showToast(`Gagal autentikasi: ${err.message}`, 'error');
     } finally {
@@ -347,18 +232,9 @@ export default function App() {
       return;
     }
 
-    const client = getSupabaseClient();
-    if (!client) {
-      showToast('Koneksi Supabase belum diatur.', 'error');
-      return;
-    }
-
     setAuthLoading(true);
     try {
-      const { error } = await client.auth.resetPasswordForEmail(loginEmail.trim(), {
-        redirectTo: window.location.origin,
-      });
-      if (error) throw error;
+      await adapter.auth.requestPasswordReset(loginEmail, window.location.origin);
       setAuthMode('login');
       showToast('Jika email terdaftar, tautan pemulihan password akan dikirim.');
     } catch (err) {
@@ -379,18 +255,9 @@ export default function App() {
       return;
     }
 
-    const client = getSupabaseClient();
-    if (!client) {
-      showToast('Koneksi Supabase belum diatur.', 'error');
-      return;
-    }
-
     setAuthLoading(true);
     try {
-      const { error } = await client.auth.updateUser({ password: newPassword });
-      if (error) throw error;
-
-      const { error: signOutError } = await client.auth.signOut({ scope: 'local' });
+      const { signOutError } = await adapter.auth.updatePassword(newPassword);
       setCurrentUser(null);
       setNewPassword('');
       setConfirmPassword('');
@@ -410,11 +277,7 @@ export default function App() {
 
   // Handle Logout
   const handleLogout = async () => {
-    const client = getSupabaseClient();
-    if (client) {
-      await client.auth.signOut();
-    }
-    localStorage.removeItem('smk_mn_local_user');
+    await adapter.auth.signOut();
     setShowConfigModal(false);
     setCurrentUser(null);
     showToast('Anda telah keluar.');
@@ -427,14 +290,7 @@ export default function App() {
       return;
     }
     try {
-      const client = getSupabaseClient();
-      if (client) {
-        const { error } = await client.from('profil_staf').delete().eq('id', stafObj.id);
-        if (error) throw error;
-      } else {
-        const updated = loadLocalStaf().filter((s) => s.id !== stafObj.id);
-        saveLocalStaf(updated);
-      }
+      await adapter.staf.remove(stafObj.id);
       await fetchAllData();
       showToast(`Staf ${stafObj.nama_lengkap} dihapus dari daftar.`);
     } catch (err) {
@@ -477,18 +333,8 @@ export default function App() {
 
   // Fungsi ambil ArrayBuffer template .docx
   const getTemplateArrayBuffer = async (jenisObj) => {
-    const localBin = getLocalTemplateBinary(jenisObj.kode);
-    if (localBin) return localBin;
-
-    const client = getSupabaseClient();
-    if (client && jenisObj.template_path && !jenisObj.template_path.startsWith('sample:')) {
-      const { data, error } = await client.storage
-        .from('surat')
-        .download(jenisObj.template_path);
-      if (!error && data) {
-        return await data.arrayBuffer();
-      }
-    }
+    const stored = await adapter.templates.download(jenisObj);
+    if (stored) return stored;
 
     const { generateSampleTemplateBlob } = await import('./utils/docxEngine');
     const sampleBlob = generateSampleTemplateBlob(jenisObj);
@@ -543,39 +389,14 @@ export default function App() {
 
     setLoading(true);
     try {
-      let createdRow = null;
-      const client = getSupabaseClient();
-
-      if (client) {
-        const payloadInsert = {
-          kode_jenis: kodeJenis,
-          tanggal_surat: tanggalSurat,
-          perihal: perihal.trim(),
-          tujuan: tujuan.trim(),
-          data_variabel: { ...dynamicVars },
-        };
-
-        const { data, error } = await client
-          .from('surat_keluar')
-          .insert([payloadInsert])
-          .select()
-          .single();
-
-        if (error) throw error;
-        createdRow = data;
-      } else {
-        createdRow = simulatePostgresInsertSurat({
-          kode_jenis: kodeJenis,
-          tanggal_surat: tanggalSurat,
-          perihal: perihal.trim(),
-          tujuan: tujuan.trim(),
-          data_variabel: {
-            ...dynamicVars,
-            _pembuat: pembuatNama,
-          },
-          nama_pembuat: pembuatNama,
-        });
-      }
+      const createdRow = await adapter.surat.create({
+        kode_jenis: kodeJenis,
+        tanggal_surat: tanggalSurat,
+        perihal: perihal.trim(),
+        tujuan: tujuan.trim(),
+        data_variabel: { ...dynamicVars },
+        nama_pembuat: pembuatNama,
+      });
 
       setLastCreatedSurat(createdRow);
       await fetchAllData();
@@ -604,45 +425,7 @@ export default function App() {
       const { extractVariablesFromDocx } = await import('./utils/docxEngine');
       const detectedVars = extractVariablesFromDocx(arrayBuffer);
 
-      const oldTemplatePath = jenisObj.template_path;
-      const templatePath = `templates/Template_${jenisObj.kode}_${Date.now()}.docx`;
-      const client = getSupabaseClient();
-
-      if (client) {
-        const { error: upErr } = await client.storage
-          .from('surat')
-          .upload(templatePath, file, { upsert: true });
-        if (upErr) throw upErr;
-
-        const { error: dbErr } = await client
-          .from('jenis_surat')
-          .update({
-            template_path: templatePath,
-            variabel_template: detectedVars,
-          })
-          .eq('id', jenisObj.id);
-        if (dbErr) {
-          await client.storage.from('surat').remove([templatePath]);
-          throw dbErr;
-        }
-
-        if (
-          oldTemplatePath &&
-          !oldTemplatePath.startsWith('sample:') &&
-          oldTemplatePath !== templatePath
-        ) {
-          await client.storage.from('surat').remove([oldTemplatePath]);
-        }
-      } else {
-        const list = loadLocalJenis().map((item) =>
-          item.id === jenisObj.id
-            ? { ...item, template_path: file.name, variabel_template: detectedVars }
-            : item
-        );
-        saveLocalJenis(list);
-      }
-
-      setLocalTemplateBinary(jenisObj.kode, arrayBuffer);
+      await adapter.templates.upload(jenisObj, file, arrayBuffer, detectedVars);
       await fetchAllData();
       showToast(
         `Template ${file.name} berhasil dipasang! Terdeteksi ${detectedVars.length} variabel tambahan: ${
@@ -669,61 +452,13 @@ export default function App() {
       .filter((s) => s && !RESERVED_VARS.includes(s));
 
     try {
-      const client = getSupabaseClient();
-      if (client) {
-        if (editingJenis?.id) {
-          const { error } = await client
-            .from('jenis_surat')
-            .update({
-              kode: formKode.trim(),
-              nama_jenis: formNama.trim(),
-              variabel_template: parsedVars,
-            })
-            .eq('id', editingJenis.id);
-          if (error) throw error;
-        } else {
-          const { error } = await client.from('jenis_surat').insert([
-            {
-              kode: formKode.trim(),
-              nama_jenis: formNama.trim(),
-              variabel_template: parsedVars,
-              aktif: true,
-            },
-          ]);
-          if (error) throw error;
-        }
-      } else {
-        const list = loadLocalJenis();
-        if (editingJenis?.id) {
-          const oldKode = editingJenis.kode;
-          const newKode = formKode.trim();
-          const updated = list.map((j) =>
-            j.id === editingJenis.id
-              ? { ...j, kode: newKode, nama_jenis: formNama.trim(), variabel_template: parsedVars }
-              : j
-          );
-          saveLocalJenis(updated);
-          if (oldKode !== newKode) {
-            const sList = loadLocalSurat().map((s) =>
-              s.kode_jenis === oldKode ? { ...s, kode_jenis: newKode } : s
-            );
-            saveLocalSurat(sList);
-          }
-        } else {
-          if (list.some((j) => j.kode.toLowerCase() === formKode.trim().toLowerCase())) {
-            throw new Error(`Kode "${formKode}" sudah ada!`);
-          }
-          list.push({
-            id: crypto.randomUUID(),
-            kode: formKode.trim(),
-            nama_jenis: formNama.trim(),
-            template_path: `sample:${formKode.trim()}`,
-            variabel_template: parsedVars,
-            aktif: true,
-          });
-          saveLocalJenis(list);
-        }
-      }
+      await adapter.jenis.save({
+        id: editingJenis?.id,
+        oldKode: editingJenis?.kode,
+        kode: formKode.trim(),
+        nama_jenis: formNama.trim(),
+        variabel_template: parsedVars,
+      });
 
       setEditingJenis(null);
       setFormKode('');
@@ -740,19 +475,7 @@ export default function App() {
   const handleToggleAktifJenis = async (jenisObj) => {
     try {
       const newStatus = !jenisObj.aktif;
-      const client = getSupabaseClient();
-      if (client) {
-        const { error } = await client
-          .from('jenis_surat')
-          .update({ aktif: newStatus })
-          .eq('id', jenisObj.id);
-        if (error) throw error;
-      } else {
-        const updated = loadLocalJenis().map((j) =>
-          j.id === jenisObj.id ? { ...j, aktif: newStatus } : j
-        );
-        saveLocalJenis(updated);
-      }
+      await adapter.jenis.setAktif(jenisObj.id, newStatus);
       await fetchAllData();
       showToast(`Kode ${jenisObj.kode} berhasil di-${newStatus ? 'aktifkan' : 'nonaktifkan'}.`);
     } catch (err) {
@@ -772,14 +495,7 @@ export default function App() {
     }
 
     try {
-      const client = getSupabaseClient();
-      if (client) {
-        const { error } = await client.from('jenis_surat').delete().eq('id', jenisObj.id);
-        if (error) throw error;
-      } else {
-        const updated = loadLocalJenis().filter((j) => j.id !== jenisObj.id);
-        saveLocalJenis(updated);
-      }
+      await adapter.jenis.remove(jenisObj.id);
       await fetchAllData();
       showToast(`Kode ${jenisObj.kode} berhasil dihapus permanen.`);
     } catch (err) {
@@ -800,19 +516,7 @@ export default function App() {
     const cleanUrl = driveLinkInput.trim() || null;
 
     try {
-      const client = getSupabaseClient();
-      if (client) {
-        const { error } = await client
-          .from('surat_keluar')
-          .update({ file_arsip_path: cleanUrl })
-          .eq('id', editingLinkRow.id);
-        if (error) throw error;
-      } else {
-        const updated = loadLocalSurat().map((s) =>
-          s.id === editingLinkRow.id ? { ...s, file_arsip_path: cleanUrl } : s
-        );
-        saveLocalSurat(updated);
-      }
+      await adapter.surat.updateArchiveLink(editingLinkRow.id, cleanUrl);
       setEditingLinkRow(null);
       setDriveLinkInput('');
       await fetchAllData();
@@ -858,6 +562,7 @@ export default function App() {
   if (isPublicRequestPage) {
     return (
       <PublicRequestPage
+        adapter={adapter}
         todayStr={todayStr}
         toast={toast}
         showToast={showToast}
@@ -1033,7 +738,7 @@ export default function App() {
               </span>
             </button>
           )}
-          {isAdminUser && hasSupabaseConfig && (
+          {isAdminUser && (
             <button
               onClick={() => {
                 setActiveTab('permohonan');
@@ -1947,7 +1652,7 @@ export default function App() {
                   setSbAnon('');
                   saveSupabaseConfig('', '');
                   setShowConfigModal(false);
-                  fetchAllData();
+                  setAdapter(createAppAdapter());
                   showToast('Beralih ke Mode Simulasi Lokal.');
                 }}
                 className="px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-600 hover:bg-slate-100"
@@ -1958,7 +1663,7 @@ export default function App() {
                 onClick={() => {
                   saveSupabaseConfig(sbUrl, sbAnon);
                   setShowConfigModal(false);
-                  fetchAllData();
+                  setAdapter(createAppAdapter());
                   showToast('Konfigurasi Supabase disimpan!');
                 }}
                 className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs"

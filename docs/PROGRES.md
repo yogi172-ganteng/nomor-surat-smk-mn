@@ -10,7 +10,8 @@
 | Normalisasi link `wa.me` (`08...` → `62...`), tanggal lokal WITA (`getLocalTodayDate`), paginasi `surat_keluar`, dan trigger rate-limit `permohonan_surat` | Terkunci (rilis terbaru) | `npm test` |
 
 ## Status Terakhir (Production `origin/main`)
-- **Rilis terbaru** (2026-12-19) — Tambah penjaga `null` pada hasil `computeNomorSurat()` di `simulatePostgresInsertSurat()` (`localSimulator.js`) sesuai Nice to Have `/ponytail-review`.
+- **Rilis terbaru** (2026-12-19) — Terapkan Candidate 1 (`/improve-codebase-architecture`): bangun *Unified Persistence & Auth Seam* di [src/utils/appAdapter.js](../src/utils/appAdapter.js) (Supabase Adapter + Local Simulation Adapter dengan dukungan `permohonan`), hapus `src/utils/localSimulator.js` dan seluruh 16 cabang `if (client)` di `App.jsx` & `PublicRequestPage.jsx` (`-295` baris di `App.jsx`), tambah [GLOSSARY.md](../GLOSSARY.md), dan perluas `npm test` ke **8/8 pass** (uji perilaku end-to-end lewat in-memory adapter).
+- **`2d7a0bf`** (2026-12-19) — Tambah penjaga `null` pada hasil `computeNomorSurat()`.
 - **`fe3adbd`** (2026-12-19) — Perbaikan hasil `/ponytail-review`: tempel-lepas elemen `<a>` pada `triggerDownload()` di `docxEngine.js` dan hapus konstanta mati `ROMAWI` di `localSimulator.js`.
 - **`d10f354`** (2026-12-19) — Terapkan Nice to Have (#10–#11): uninstall `file-saver` dan gunakan `saveLocalSurat()`.
 - **`a93df7d`** (2026-12-19) — Terapkan Should Fix (#7–#9): pisah `PublicRequestPage.jsx` & `AuthScreen.jsx` dari `App.jsx`, satukan `computeNomorSurat()`, hapus dead policy `"Admin hapus surat"`, dan perluas `npm test` ke 7/7 pass.
