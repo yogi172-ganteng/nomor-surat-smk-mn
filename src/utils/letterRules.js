@@ -20,7 +20,7 @@ export function formatTanggalIndo(dateStr) {
     'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
   ];
   const [y, m, d] = dateStr.split('-').map(Number);
-  if (!y || !m || !d) return dateStr;
+  if (!y || !m || !d || m < 1 || m > 12) return dateStr;
   return `${d} ${bulanIndo[m - 1]} ${y}`;
 }
 
@@ -90,16 +90,20 @@ export function countSuratByStaf(staf, suratList = [], stafList = []) {
   const targetName = staf?.nama_lengkap?.toLowerCase();
   return suratList.filter(
     (s) =>
-      s.dibuat_oleh === staf?.id ||
+      (staf?.id && s.dibuat_oleh === staf.id) ||
       (targetName && resolveCreatorName(s, stafList).toLowerCase() === targetName)
   ).length;
 }
 
 export function parseTemplateVarsInput(rawText) {
-  return String(rawText || '')
-    .split(',')
-    .map((s) => s.trim().replace(/[^a-zA-Z0-9_]/g, ''))
-    .filter((s) => s && !RESERVED_VARS.includes(s));
+  return [
+    ...new Set(
+      String(rawText || '')
+        .split(',')
+        .map((s) => s.trim().replace(/[^a-zA-Z0-9_]/g, ''))
+        .filter((s) => s && !RESERVED_VARS.includes(s))
+    ),
+  ];
 }
 
 export function buildPublicRequestPayload(form) {

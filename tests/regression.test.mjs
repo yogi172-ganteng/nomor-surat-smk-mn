@@ -58,6 +58,7 @@ test('getLocalTodayDate uses local calendar components rather than UTC', () => {
   };
   assert.equal(getLocalTodayDate(fakeEarlyMorningWita), '2026-12-19');
   assert.equal(formatTanggalIndo('2026-12-19'), '19 Desember 2026');
+  assert.equal(formatTanggalIndo('2026-13-01'), '2026-13-01');
   assert.equal(formatTanggalIndo(''), '');
 });
 
@@ -235,12 +236,14 @@ test('Letter & Agenda Rules: creator resolution, filtering, counts, vars, and pu
   assert.equal(resolveCreatorName({}, stafList), 'Staf TU');
 
   assert.equal(filterAgendaSurat(suratList, stafList, { tahun: '2026' }).length, 1);
+  assert.equal(filterAgendaSurat(suratList, stafList, { jenis: 'ST' }).length, 1);
   assert.equal(filterAgendaSurat(suratList, stafList, { query: 'ibu sari' }).length, 1);
   assert.equal(countSuratByStaf(stafList[0], suratList, stafList), 1);
   assert.equal(countSuratByStaf(stafList[1], suratList, stafList), 1);
+  assert.equal(countSuratByStaf({}, suratList, stafList), 0);
 
   assert.deepEqual(
-    parseTemplateVarsInput(' nama_taruna, nomor_surat, nis!, tanggal_indo, jurusan '),
+    parseTemplateVarsInput(' nama_taruna, nomor_surat, nis!, tanggal_indo, jurusan, nama_taruna '),
     ['nama_taruna', 'nis', 'jurusan']
   );
 
