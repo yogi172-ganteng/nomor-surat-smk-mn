@@ -33,9 +33,32 @@ CREATE TABLE IF NOT EXISTS public.profil_staf (
     email TEXT NOT NULL,
     nama_lengkap TEXT NOT NULL,
     jabatan TEXT DEFAULT 'Staf Tata Usaha',
-    aktif BOOLEAN DEFAULT true,
+    aktif BOOLEAN DEFAULT false,
+    role TEXT NOT NULL DEFAULT 'staff' CHECK (role IN ('admin', 'staff')),
     created_at TIMESTAMPTZ DEFAULT now()
 );
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'profil_staf'
+          AND column_name = 'role'
+    ) THEN
+        ALTER TABLE public.profil_staf
+        ADD COLUMN role TEXT NOT NULL DEFAULT 'staff'
+        CHECK (role IN ('admin', 'staff'));
+
+        -- Existing users must be reviewed and explicitly reactivated before rollout.
+        UPDATE public.profil_staf SET aktif = false;
+    END IF;
+END;
+$$;
+
+ALTER TABLE public.profil_staf
+ALTER COLUMN aktif SET DEFAULT false;
 
 -- 3. TABEL BUKU AGENDA SURAT KELUAR
 CREATE TABLE IF NOT EXISTS public.surat_keluar (
@@ -61,7 +84,35 @@ CREATE TABLE IF NOT EXISTS public.surat_keluar (
 ALTER TABLE public.surat_keluar
 ADD COLUMN IF NOT EXISTS nama_pembuat TEXT;
 
--- 4. FUNGSI KONVERSI ANGKA KE ROMAWI (1 - 12)
+-- 4. PUBLIC LETTER REQUESTS
+CREATE TABLE IF NOT EXISTS public.permohonan_surat (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    nama_lengkap TEXT NOT NULL CHECK (char_length(btrim(nama_lengkap)) BETWEEN 2 AND 120),
+    jabatan TEXT NOT NULL CHECK (char_length(btrim(jabatan)) BETWEEN 2 AND 120),
+    jenis_surat TEXT NOT NULL CHECK (
+        jenis_surat IN (
+            'Surat Permohonan',
+            'Surat Tugas',
+            'Surat Keputusan',
+            'Surat Undangan',
+            'Surat Pengantar',
+            'Surat Keterangan',
+            'Nota Kesepahaman / Kerja Sama',
+            'Lainnya'
+        )
+    ),
+    jenis_surat_lainnya TEXT,
+    keterangan TEXT NOT NULL CHECK (char_length(btrim(keterangan)) BETWEEN 5 AND 2000),
+    tanggal_dibutuhkan DATE NOT NULL,
+    nomor_whatsapp TEXT NOT NULL CHECK (nomor_whatsapp ~ '^[0-9+() -]{8,20}$'),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT permohonan_jenis_lainnya_check CHECK (
+        (jenis_surat = 'Lainnya' AND NULLIF(btrim(jenis_surat_lainnya), '') IS NOT NULL)
+        OR (jenis_surat <> 'Lainnya' AND jenis_surat_lainnya IS NULL)
+    )
+);
+
+-- 5. FUNGSI KONVERSI ANGKA KE ROMAWI (1 - 12)
 CREATE OR REPLACE FUNCTION public.bulan_ke_romawi(bulan INT)
 RETURNS VARCHAR
 LANGUAGE plpgsql IMMUTABLE
@@ -76,7 +127,7 @@ BEGIN
 END;
 $$;
 
--- 5. FUNGSI TRIGGER PENOMORAN & SEMESTER OTOMATIS
+-- 6. FUNGSI TRIGGER PENOMORAN & SEMESTER OTOMATIS
 CREATE OR REPLACE FUNCTION public.generate_nomor_surat_otomatis()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -115,17 +166,18 @@ BEGIN
     -- Format 3 digit (001..999) dan aman jika >= 1000
     v_urut_str := LPAD(v_urut_berikutnya::TEXT, GREATEST(3, LENGTH(v_urut_berikutnya::TEXT)), '0');
 
-    -- Ambil nama pembuat otomatis dari profil_staf jika belum diisi
-    IF NEW.dibuat_oleh IS NULL THEN
-        NEW.dibuat_oleh := auth.uid();
+    IF auth.uid() IS NULL THEN
+        RAISE EXCEPTION 'Login staf diperlukan untuk menerbitkan surat.';
     END IF;
 
-    IF NEW.nama_pembuat IS NULL AND NEW.dibuat_oleh IS NOT NULL THEN
-        SELECT nama_lengkap INTO v_nama_staf
+    NEW.dibuat_oleh := auth.uid();
+    SELECT nama_lengkap INTO v_nama_staf
         FROM public.profil_staf
-        WHERE id = NEW.dibuat_oleh;
-        NEW.nama_pembuat := v_nama_staf;
+        WHERE id = auth.uid() AND aktif = true;
+    IF v_nama_staf IS NULL THEN
+        RAISE EXCEPTION 'Akun staf belum aktif.';
     END IF;
+    NEW.nama_pembuat := v_nama_staf;
 
     NEW.tahun := v_tahun;
     NEW.semester := v_semester;
@@ -148,48 +200,197 @@ BEFORE INSERT ON public.surat_keluar
 FOR EACH ROW
 EXECUTE FUNCTION public.generate_nomor_surat_otomatis();
 
--- 6. GRANT & ROW LEVEL SECURITY (RLS)
+-- 7. PROFILE BOOTSTRAP & ROLE HELPERS
+CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+    INSERT INTO public.profil_staf (
+        id, email, nama_lengkap, jabatan, aktif, role
+    )
+    VALUES (
+        NEW.id,
+        COALESCE(NEW.email, ''),
+        COALESCE(NULLIF(NEW.raw_user_meta_data->>'nama_lengkap', ''), split_part(COALESCE(NEW.email, ''), '@', 1), 'Staf TU'),
+        COALESCE(NULLIF(NEW.raw_user_meta_data->>'jabatan', ''), 'Staf Tata Usaha'),
+        NEW.invited_at IS NOT NULL,
+        'staff'
+    )
+    ON CONFLICT (id) DO NOTHING;
+
+    RETURN NEW;
+END;
+$$;
+
+INSERT INTO public.profil_staf (id, email, nama_lengkap, jabatan, aktif, role)
+SELECT
+    u.id,
+    COALESCE(u.email, ''),
+    COALESCE(NULLIF(u.raw_user_meta_data->>'nama_lengkap', ''), split_part(COALESCE(u.email, ''), '@', 1), 'Staf TU'),
+    COALESCE(NULLIF(u.raw_user_meta_data->>'jabatan', ''), 'Staf Tata Usaha'),
+    u.invited_at IS NOT NULL,
+    'staff'
+FROM auth.users AS u
+ON CONFLICT (id) DO NOTHING;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+AFTER INSERT ON auth.users
+FOR EACH ROW
+EXECUTE FUNCTION public.handle_new_auth_user();
+
+CREATE OR REPLACE FUNCTION public.is_active_staff()
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.profil_staf
+        WHERE id = auth.uid() AND aktif = true
+    );
+$$;
+
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN
+LANGUAGE SQL
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.profil_staf
+        WHERE id = auth.uid() AND aktif = true AND role = 'admin'
+    );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_active_staff() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_active_staff() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated;
+
+-- Promote only a verified administrator, then activate verified staff.
+-- UPDATE public.profil_staf SET role = 'admin', aktif = true WHERE email = 'admin@example.com';
+-- UPDATE public.profil_staf SET aktif = true WHERE email IN ('staff1@example.com', 'staff2@example.com');
+
+-- 8. GRANTS & ROW LEVEL SECURITY
+REVOKE ALL ON SCHEMA public FROM PUBLIC, anon;
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT ALL ON TABLE public.jenis_surat TO anon, authenticated;
-GRANT ALL ON TABLE public.surat_keluar TO anon, authenticated;
-GRANT ALL ON TABLE public.profil_staf TO anon, authenticated;
+REVOKE ALL ON TABLE public.jenis_surat, public.surat_keluar, public.profil_staf, public.permohonan_surat
+FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.jenis_surat TO authenticated;
+GRANT SELECT ON public.surat_keluar TO authenticated;
+GRANT INSERT (kode_jenis, tanggal_surat, perihal, tujuan, data_variabel)
+ON public.surat_keluar TO authenticated;
+GRANT UPDATE (file_arsip_path) ON public.surat_keluar TO authenticated;
+GRANT SELECT, UPDATE, DELETE ON public.profil_staf TO authenticated;
+GRANT INSERT (
+    nama_lengkap,
+    jabatan,
+    jenis_surat,
+    jenis_surat_lainnya,
+    keterangan,
+    tanggal_dibutuhkan,
+    nomor_whatsapp
+) ON public.permohonan_surat TO anon, authenticated;
+GRANT SELECT ON public.permohonan_surat TO authenticated;
 
 ALTER TABLE public.jenis_surat ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.surat_keluar ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.profil_staf ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.permohonan_surat ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Kelola jenis surat" ON public.jenis_surat;
-CREATE POLICY "Kelola jenis surat"
-ON public.jenis_surat FOR ALL
-TO authenticated, anon
-USING (true)
-WITH CHECK (true);
+DROP POLICY IF EXISTS "Staf lihat jenis surat" ON public.jenis_surat;
+DROP POLICY IF EXISTS "Admin kelola jenis surat" ON public.jenis_surat;
+CREATE POLICY "Staf lihat jenis surat"
+ON public.jenis_surat FOR SELECT TO authenticated
+USING (public.is_active_staff());
+CREATE POLICY "Admin kelola jenis surat"
+ON public.jenis_surat FOR ALL TO authenticated
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
 
 DROP POLICY IF EXISTS "Lihat agenda surat" ON public.surat_keluar;
 DROP POLICY IF EXISTS "Buat surat baru" ON public.surat_keluar;
 DROP POLICY IF EXISTS "Update data/file surat" ON public.surat_keluar;
 DROP POLICY IF EXISTS "Kelola surat keluar" ON public.surat_keluar;
-CREATE POLICY "Kelola surat keluar"
-ON public.surat_keluar FOR ALL
-TO authenticated, anon
-USING (true)
-WITH CHECK (true);
+DROP POLICY IF EXISTS "Staf lihat agenda surat" ON public.surat_keluar;
+DROP POLICY IF EXISTS "Staf buat surat sendiri" ON public.surat_keluar;
+DROP POLICY IF EXISTS "Staf update arsip surat sendiri" ON public.surat_keluar;
+DROP POLICY IF EXISTS "Admin update arsip surat" ON public.surat_keluar;
+DROP POLICY IF EXISTS "Admin hapus surat" ON public.surat_keluar;
+CREATE POLICY "Staf lihat agenda surat"
+ON public.surat_keluar FOR SELECT TO authenticated
+USING (public.is_active_staff());
+CREATE POLICY "Staf buat surat sendiri"
+ON public.surat_keluar FOR INSERT TO authenticated
+WITH CHECK (
+    public.is_active_staff()
+    AND dibuat_oleh = auth.uid()
+    AND EXISTS (
+        SELECT 1 FROM public.jenis_surat
+        WHERE kode = kode_jenis AND aktif = true
+    )
+);
+CREATE POLICY "Staf update arsip surat sendiri"
+ON public.surat_keluar FOR UPDATE TO authenticated
+USING (public.is_active_staff() AND dibuat_oleh = auth.uid())
+WITH CHECK (public.is_active_staff() AND dibuat_oleh = auth.uid());
+CREATE POLICY "Admin update arsip surat"
+ON public.surat_keluar FOR UPDATE TO authenticated
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
+CREATE POLICY "Admin hapus surat"
+ON public.surat_keluar FOR DELETE TO authenticated
+USING (public.is_admin());
 
 DROP POLICY IF EXISTS "Kelola profil staf" ON public.profil_staf;
-CREATE POLICY "Kelola profil staf"
-ON public.profil_staf FOR ALL
-TO authenticated, anon
-USING (true)
-WITH CHECK (true);
+DROP POLICY IF EXISTS "Staf lihat profil sendiri" ON public.profil_staf;
+DROP POLICY IF EXISTS "Admin kelola profil staf" ON public.profil_staf;
+CREATE POLICY "Staf lihat profil sendiri"
+ON public.profil_staf FOR SELECT TO authenticated
+USING (id = auth.uid() AND aktif = true);
+CREATE POLICY "Admin kelola profil staf"
+ON public.profil_staf FOR ALL TO authenticated
+USING (public.is_admin())
+WITH CHECK (public.is_admin());
 
--- 7. STORAGE BUCKET UNTUK TEMPLATE DOCX
+DROP POLICY IF EXISTS "Publik kirim permohonan" ON public.permohonan_surat;
+DROP POLICY IF EXISTS "Admin lihat permohonan" ON public.permohonan_surat;
+CREATE POLICY "Publik kirim permohonan"
+ON public.permohonan_surat FOR INSERT TO anon, authenticated
+WITH CHECK (true);
+CREATE POLICY "Admin lihat permohonan"
+ON public.permohonan_surat FOR SELECT TO authenticated
+USING (public.is_admin());
+
+-- 9. PRIVATE STORAGE FOR TEMPLATES
 INSERT INTO storage.buckets (id, name, public)
-VALUES ('surat', 'surat', true)
-ON CONFLICT (id) DO NOTHING;
+VALUES ('surat', 'surat', false)
+ON CONFLICT (id) DO UPDATE SET public = false;
 
 DROP POLICY IF EXISTS "Akses publik bucket surat" ON storage.objects;
-CREATE POLICY "Akses publik bucket surat"
-ON storage.objects FOR ALL
-TO authenticated, anon
-USING (bucket_id = 'surat')
-WITH CHECK (bucket_id = 'surat');
+DROP POLICY IF EXISTS "Staf unduh template surat" ON storage.objects;
+DROP POLICY IF EXISTS "Admin upload template surat" ON storage.objects;
+DROP POLICY IF EXISTS "Admin update template surat" ON storage.objects;
+DROP POLICY IF EXISTS "Admin hapus template surat" ON storage.objects;
+CREATE POLICY "Staf unduh template surat"
+ON storage.objects FOR SELECT TO authenticated
+USING (bucket_id = 'surat' AND public.is_active_staff());
+CREATE POLICY "Admin upload template surat"
+ON storage.objects FOR INSERT TO authenticated
+WITH CHECK (bucket_id = 'surat' AND public.is_admin());
+CREATE POLICY "Admin update template surat"
+ON storage.objects FOR UPDATE TO authenticated
+USING (bucket_id = 'surat' AND public.is_admin())
+WITH CHECK (bucket_id = 'surat' AND public.is_admin());
+CREATE POLICY "Admin hapus template surat"
+ON storage.objects FOR DELETE TO authenticated
+USING (bucket_id = 'surat' AND public.is_admin());

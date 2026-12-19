@@ -42,19 +42,3 @@ export function getSupabaseClient() {
     return null;
   }
 }
-
-/**
- * Buat client non-persisten khusus ketika Admin mendaftarkan akun Staf baru
- * dari tab "Daftar Akun Staf" agar sesi login Admin yang sedang aktif tidak terganti!
- */
-export function createTempAuthClient() {
-  const { url, anonKey } = getSupabaseConfig();
-  if (!url || !anonKey) return null;
-  return createClient(url, anonKey, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-    },
-  });
-}

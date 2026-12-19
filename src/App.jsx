@@ -17,6 +17,8 @@ import {
   FileDown,
   AlertCircle,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Power,
   X,
   ExternalLink,
@@ -26,13 +28,12 @@ import {
   UserCheck,
   Lock,
   UserPlus,
+  ClipboardList,
 } from 'lucide-react';
-import { saveAs } from 'file-saver';
 import {
   getSupabaseClient,
   getSupabaseConfig,
   saveSupabaseConfig,
-  createTempAuthClient,
 } from './utils/supabaseClient';
 import {
   loadLocalJenis,
@@ -45,19 +46,38 @@ import {
   getLocalTemplateBinary,
 } from './utils/localSimulator';
 import {
-  extractVariablesFromDocx,
-  renderDocxTemplate,
-  generateSampleTemplateBlob,
-  downloadSampleTemplate,
   formatTanggalIndo,
   RESERVED_VARS,
-} from './utils/docxEngine';
+} from './utils/docxUtils';
+
+const PUBLIC_REQUEST_TYPES = [
+  'Surat Permohonan',
+  'Surat Tugas',
+  'Surat Keputusan',
+  'Surat Undangan',
+  'Surat Pengantar',
+  'Surat Keterangan',
+  'Nota Kesepahaman / Kerja Sama',
+  'Lainnya',
+];
+
+const EMPTY_PUBLIC_REQUEST = {
+  nama_lengkap: '',
+  jabatan: '',
+  jenis_surat: 'Lainnya',
+  jenis_surat_lainnya: '',
+  keterangan: '',
+  tanggal_dibutuhkan: '',
+  nomor_whatsapp: '',
+};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('buat'); // 'buat' | 'agenda' | 'master' | 'staf'
   const [jenisList, setJenisList] = useState([]);
   const [suratList, setSuratList] = useState([]);
   const [stafList, setStafList] = useState([]);
+  const [permohonanList, setPermohonanList] = useState([]);
+  const [permohonanLoading, setPermohonanLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [isSupabaseConnected, setIsSupabaseConnected] = useState(false);
   const [showConfigModal, setShowConfigModal] = useState(false);
@@ -66,16 +86,29 @@ export default function App() {
   // Auth State
   const [currentUser, setCurrentUser] = useState(null); // { id, email, nama_lengkap, jabatan }
   const [authChecking, setAuthChecking] = useState(true);
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register_first'
+  const [authMode, setAuthMode] = useState(() =>
+    new URLSearchParams(window.location.hash.slice(1)).get('type') === 'recovery'
+      ? 'update_password'
+      : 'login'
+  );
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
-  const [loginNama, setLoginNama] = useState('');
-  const [loginJabatan, setLoginJabatan] = useState('Staf Tata Usaha');
   const [authLoading, setAuthLoading] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [publicRequest, setPublicRequest] = useState(EMPTY_PUBLIC_REQUEST);
+  const [publicRequestSubmitting, setPublicRequestSubmitting] = useState(false);
+  const [publicRequestSubmitted, setPublicRequestSubmitted] = useState(false);
 
   // Supabase config modal state
   const [sbUrl, setSbUrl] = useState('');
   const [sbAnon, setSbAnon] = useState('');
+  const hasSupabaseConfig = Boolean(sbUrl.trim() && sbAnon.trim());
+  const isPublicRequestPage =
+    new URLSearchParams(window.location.search).get('form') === 'permohonan';
 
   // Form Buat Surat state
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -99,13 +132,6 @@ export default function App() {
   const [formNama, setFormNama] = useState('');
   const [formVarsText, setFormVarsText] = useState('');
 
-  // Form Tab 4: Daftar Akun Staf
-  const [stafNama, setStafNama] = useState('');
-  const [stafEmail, setStafEmail] = useState('');
-  const [stafPassword, setStafPassword] = useState('');
-  const [stafJabatan, setStafJabatan] = useState('Staf Tata Usaha');
-  const [stafSubmitting, setStafSubmitting] = useState(false);
-
   // Modal Link Google Drive Arsip PDF
   const [editingLinkRow, setEditingLinkRow] = useState(null);
   const [driveLinkInput, setDriveLinkInput] = useState('');
@@ -115,54 +141,35 @@ export default function App() {
     setTimeout(() => setToast(null), 4000);
   };
 
-  // Load profil staf aktif dari user Supabase
+  // Load profil and role for the authenticated Supabase user
   const resolveUserProfile = async (client, sbUser) => {
     if (!sbUser) {
       setCurrentUser(null);
-      return;
+      return false;
     }
-    try {
-      const { data: prof } = await client
-        .from('profil_staf')
-        .select('*')
-        .eq('id', sbUser.id)
-        .maybeSingle();
 
-      const nama =
-        prof?.nama_lengkap ||
-        sbUser.user_metadata?.nama_lengkap ||
-        sbUser.email?.split('@')[0] ||
-        'Staf TU';
-      const jabatan =
-        prof?.jabatan || sbUser.user_metadata?.jabatan || 'Staf Tata Usaha';
+    const { data: prof, error } = await client
+      .from('profil_staf')
+      .select('id, email, nama_lengkap, jabatan, aktif, role')
+      .eq('id', sbUser.id)
+      .maybeSingle();
+    if (error) throw error;
 
-      // Jika belum tercatat di tabel profil_staf, catat otomatis
-      if (!prof) {
-        await client.from('profil_staf').upsert([
-          {
-            id: sbUser.id,
-            email: sbUser.email,
-            nama_lengkap: nama,
-            jabatan,
-            aktif: true,
-          },
-        ]);
-      }
-
-      setCurrentUser({
-        id: sbUser.id,
-        email: sbUser.email,
-        nama_lengkap: nama,
-        jabatan,
-      });
-    } catch {
-      setCurrentUser({
-        id: sbUser.id,
-        email: sbUser.email,
-        nama_lengkap: sbUser.user_metadata?.nama_lengkap || sbUser.email,
-        jabatan: 'Staf Tata Usaha',
-      });
+    if (!prof || !prof.aktif) {
+      setCurrentUser(null);
+      await client.auth.signOut({ scope: 'local' });
+      showToast('Akun belum diaktifkan. Hubungi administrator.', 'error');
+      return false;
     }
+
+    setCurrentUser({
+      id: sbUser.id,
+      email: prof.email,
+      nama_lengkap: prof.nama_lengkap,
+      jabatan: prof.jabatan,
+      role: prof.role,
+    });
+    return true;
   };
 
   // Load initial config & data
@@ -174,7 +181,7 @@ export default function App() {
         const [
           { data: jData, error: jErr },
           { data: sData, error: sErr },
-          { data: pData },
+          { data: pData, error: pErr },
         ] = await Promise.all([
           client.from('jenis_surat').select('*').order('created_at', { ascending: true }),
           client
@@ -186,6 +193,7 @@ export default function App() {
         ]);
         if (jErr) throw jErr;
         if (sErr) throw sErr;
+        if (pErr) throw pErr;
         setJenisList(jData || []);
         setSuratList(sData || []);
         setStafList(pData || []);
@@ -195,12 +203,9 @@ export default function App() {
           if (firstActive) setKodeJenis(firstActive.kode);
         }
       } catch (err) {
-        console.error('Supabase error, fallback ke Simulasi Lokal:', err);
-        showToast(`Gagal konek Supabase (${err.message}). Menggunakan Mode Simulasi Lokal.`, 'error');
+        console.error('Supabase error:', err);
+        showToast(`Gagal memuat data Supabase: ${err.message}`, 'error');
         setIsSupabaseConnected(false);
-        setJenisList(loadLocalJenis());
-        setSuratList(loadLocalSurat());
-        setStafList(loadLocalStaf());
       }
     } else {
       setIsSupabaseConnected(false);
@@ -211,27 +216,55 @@ export default function App() {
     setLoading(false);
   };
 
+  const fetchPermohonan = async () => {
+    setPermohonanLoading(true);
+    try {
+      const client = getSupabaseClient();
+      if (!client) throw new Error('Koneksi Supabase belum diatur.');
+      const { data, error } = await client
+        .from('permohonan_surat')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setPermohonanList(data || []);
+    } catch (err) {
+      showToast(`Gagal memuat permohonan: ${err.message}`, 'error');
+    } finally {
+      setPermohonanLoading(false);
+    }
+  };
+
   // Check session on startup
   useEffect(() => {
     const cfg = getSupabaseConfig();
     setSbUrl(cfg.url);
     setSbAnon(cfg.anonKey);
+    let authSubscription;
 
     const initAuth = async () => {
       setAuthChecking(true);
       const client = getSupabaseClient();
       if (client) {
+        const {
+          data: { subscription },
+        } = client.auth.onAuthStateChange((event) => {
+          if (event === 'PASSWORD_RECOVERY') setAuthMode('update_password');
+        });
+        authSubscription = subscription;
         try {
           const {
             data: { session },
           } = await client.auth.getSession();
           if (session?.user) {
-            await resolveUserProfile(client, session.user);
+            if (await resolveUserProfile(client, session.user)) {
+              await fetchAllData();
+            }
           } else {
             setCurrentUser(null);
           }
-        } catch {
+        } catch (err) {
           setCurrentUser(null);
+          showToast(`Gagal memuat profil akun: ${err.message}`, 'error');
         }
       } else {
         // Mode simulasi lokal: cek apakah sudah login lokal
@@ -239,97 +272,49 @@ export default function App() {
         if (savedLocalUser) {
           setCurrentUser(JSON.parse(savedLocalUser));
         }
+        await fetchAllData();
       }
-      await fetchAllData();
       setAuthChecking(false);
     };
 
     initAuth();
+    return () => authSubscription?.unsubscribe();
   }, []);
 
-  // Apakah sudah ada minimal 1 akun terdaftar di sistem (jika sudah ada, kunci pendaftaran publik di halaman login)
-  const hasRegisteredAccounts = stafList.length > 0;
-
-  // Cek apakah user yang login adalah Admin (akun pertama yang terdaftar atau jabatannya mengandung kata Admin / Kepala)
+  // Local simulation has one seeded admin; Supabase roles come only from the protected profile row.
   const isAdminUser = useMemo(() => {
     if (!currentUser) return false;
-    if (stafList.length > 0 && stafList[0].id === currentUser.id) return true;
-    const jab = (currentUser.jabatan || '').toLowerCase();
-    const mail = (currentUser.email || '').toLowerCase();
-    return jab.includes('admin') || jab.includes('kepala') || mail.startsWith('admin');
+    if (currentUser.id.startsWith('local-')) {
+      return stafList[0]?.id === currentUser.id;
+    }
+    return currentUser.role === 'admin';
   }, [currentUser, stafList]);
 
   useEffect(() => {
-    if (hasRegisteredAccounts && authMode === 'register_first') {
-      setAuthMode('login');
+    if (!isAdminUser && ['master', 'staf', 'permohonan'].includes(activeTab)) {
+      setActiveTab('buat');
     }
-  }, [hasRegisteredAccounts, authMode]);
+  }, [isAdminUser, activeTab]);
 
-  // Handle Login atau Register Akun Pertama
+  // Handle login for registered accounts only.
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     if (!loginEmail.trim() || !loginPassword.trim()) {
       showToast('Email dan Password wajib diisi.', 'error');
       return;
     }
-    if (authMode === 'register_first' && hasRegisteredAccounts) {
-      showToast('Pendaftaran publik sudah ditutup. Hubungi Admin untuk membuat akun.', 'error');
-      setAuthMode('login');
-      return;
-    }
-
     setAuthLoading(true);
     try {
       const client = getSupabaseClient();
-      if (client && isSupabaseConnected) {
-        if (authMode === 'login') {
-          const { data, error } = await client.auth.signInWithPassword({
-            email: loginEmail.trim(),
-            password: loginPassword,
-          });
-          if (error) throw error;
-          await resolveUserProfile(client, data.user);
-          await fetchAllData();
-          showToast('Berhasil masuk!');
-        } else {
-          if (!loginNama.trim()) {
-            throw new Error('Nama Lengkap wajib diisi untuk membuat akun.');
-          }
-          const { data, error } = await client.auth.signUp({
-            email: loginEmail.trim(),
-            password: loginPassword,
-            options: {
-              data: {
-                nama_lengkap: loginNama.trim(),
-                jabatan: loginJabatan.trim() || 'Staf Tata Usaha',
-              },
-            },
-          });
-          if (error) throw error;
-
-          if (data.user) {
-            await client.from('profil_staf').upsert([
-              {
-                id: data.user.id,
-                email: loginEmail.trim(),
-                nama_lengkap: loginNama.trim(),
-                jabatan: loginJabatan.trim() || 'Staf Tata Usaha',
-                aktif: true,
-              },
-            ]);
-          }
-
-          if (data.session) {
-            await resolveUserProfile(client, data.user);
-            await fetchAllData();
-            showToast('Akun staf berhasil dibuat & langsung login!');
-          } else {
-            showToast(
-              'Akun berhasil didaftarkan! Jika diminta konfirmasi email, matikan "Confirm Email" di Supabase Auth -> Providers -> Email.'
-            );
-            setAuthMode('login');
-          }
-        }
+      if (client) {
+        const { data, error } = await client.auth.signInWithPassword({
+          email: loginEmail.trim(),
+          password: loginPassword,
+        });
+        if (error) throw error;
+        if (!(await resolveUserProfile(client, data.user))) return;
+        await fetchAllData();
+        showToast('Berhasil masuk!');
       } else {
         // Login di Mode Simulasi Lokal
         const list = loadLocalStaf();
@@ -340,8 +325,8 @@ export default function App() {
           found = {
             id: crypto.randomUUID(),
             email: loginEmail.trim(),
-            nama_lengkap: loginNama.trim() || loginEmail.split('@')[0],
-            jabatan: loginJabatan || 'Staf Tata Usaha',
+            nama_lengkap: loginEmail.split('@')[0],
+            jabatan: 'Staf Tata Usaha',
             aktif: true,
             created_at: new Date().toISOString(),
           };
@@ -359,6 +344,108 @@ export default function App() {
     }
   };
 
+  const handlePublicRequestSubmit = async (e) => {
+    e.preventDefault();
+    const client = getSupabaseClient();
+    if (!client) {
+      showToast('Form belum terhubung ke Supabase.', 'error');
+      return;
+    }
+
+    const payload = {
+      nama_lengkap: publicRequest.nama_lengkap.trim(),
+      jabatan: publicRequest.jabatan.trim(),
+      jenis_surat: publicRequest.jenis_surat,
+      jenis_surat_lainnya:
+        publicRequest.jenis_surat === 'Lainnya'
+          ? publicRequest.jenis_surat_lainnya.trim()
+          : null,
+      keterangan: publicRequest.keterangan.trim(),
+      tanggal_dibutuhkan: publicRequest.tanggal_dibutuhkan,
+      nomor_whatsapp: publicRequest.nomor_whatsapp.trim(),
+    };
+
+    setPublicRequestSubmitting(true);
+    try {
+      const { error } = await client.from('permohonan_surat').insert(payload);
+      if (error) throw error;
+      setPublicRequestSubmitted(true);
+      setPublicRequest(EMPTY_PUBLIC_REQUEST);
+    } catch (err) {
+      showToast(`Gagal mengirim permohonan: ${err.message}`, 'error');
+    } finally {
+      setPublicRequestSubmitting(false);
+    }
+  };
+
+  const handlePasswordResetRequest = async (e) => {
+    e.preventDefault();
+    if (!loginEmail.trim()) {
+      showToast('Masukkan email akun Anda.', 'error');
+      return;
+    }
+
+    const client = getSupabaseClient();
+    if (!client) {
+      showToast('Koneksi Supabase belum diatur.', 'error');
+      return;
+    }
+
+    setAuthLoading(true);
+    try {
+      const { error } = await client.auth.resetPasswordForEmail(loginEmail.trim(), {
+        redirectTo: window.location.origin,
+      });
+      if (error) throw error;
+      setAuthMode('login');
+      showToast('Jika email terdaftar, tautan pemulihan password akan dikirim.');
+    } catch (err) {
+      showToast(`Gagal meminta tautan pemulihan: ${err.message}`, 'error');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handlePasswordUpdate = async (e) => {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      showToast('Password baru minimal 6 karakter.', 'error');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showToast('Konfirmasi password tidak cocok.', 'error');
+      return;
+    }
+
+    const client = getSupabaseClient();
+    if (!client) {
+      showToast('Koneksi Supabase belum diatur.', 'error');
+      return;
+    }
+
+    setAuthLoading(true);
+    try {
+      const { error } = await client.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+
+      const { error: signOutError } = await client.auth.signOut({ scope: 'local' });
+      setCurrentUser(null);
+      setNewPassword('');
+      setConfirmPassword('');
+      setAuthMode('login');
+      showToast(
+        signOutError
+          ? `Password berhasil diubah, tetapi sesi belum ditutup: ${signOutError.message}`
+          : 'Password berhasil diubah. Silakan masuk dengan password baru.',
+        signOutError ? 'error' : 'success'
+      );
+    } catch (err) {
+      showToast(`Gagal mengubah password: ${err.message}`, 'error');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
   // Handle Logout
   const handleLogout = async () => {
     const client = getSupabaseClient();
@@ -370,79 +457,6 @@ export default function App() {
     showToast('Anda telah keluar.');
   };
 
-  // Tambah Akun Staf Baru dari Tab 4 (Tanpa mengeluarkan sesi Admin yang sedang login)
-  const handleAddStafAccount = async (e) => {
-    e.preventDefault();
-    if (!stafNama.trim() || !stafEmail.trim() || !stafPassword.trim()) {
-      showToast('Nama Lengkap, Email, dan Password wajib diisi!', 'error');
-      return;
-    }
-    if (stafPassword.length < 6) {
-      showToast('Password minimal 6 karakter.', 'error');
-      return;
-    }
-
-    setStafSubmitting(true);
-    try {
-      const tempClient = createTempAuthClient();
-      const mainClient = getSupabaseClient();
-
-      if (tempClient && mainClient && isSupabaseConnected) {
-        const { data, error } = await tempClient.auth.signUp({
-          email: stafEmail.trim(),
-          password: stafPassword,
-          options: {
-            data: {
-              nama_lengkap: stafNama.trim(),
-              jabatan: stafJabatan.trim() || 'Staf Tata Usaha',
-            },
-          },
-        });
-        if (error) throw error;
-
-        if (data?.user) {
-          const { error: profErr } = await mainClient.from('profil_staf').upsert([
-            {
-              id: data.user.id,
-              email: stafEmail.trim(),
-              nama_lengkap: stafNama.trim(),
-              jabatan: stafJabatan.trim() || 'Staf Tata Usaha',
-              aktif: true,
-            },
-          ]);
-          if (profErr) throw profErr;
-        }
-
-        showToast(`Akun staf "${stafNama}" (${stafEmail}) berhasil didaftarkan!`);
-      } else {
-        const list = loadLocalStaf();
-        if (list.some((s) => s.email.toLowerCase() === stafEmail.trim().toLowerCase())) {
-          throw new Error('Email sudah terdaftar!');
-        }
-        const newStaf = {
-          id: crypto.randomUUID(),
-          email: stafEmail.trim(),
-          nama_lengkap: stafNama.trim(),
-          jabatan: stafJabatan.trim() || 'Staf Tata Usaha',
-          aktif: true,
-          created_at: new Date().toISOString(),
-        };
-        saveLocalStaf([...list, newStaf]);
-        showToast(`Akun staf "${stafNama}" berhasil ditambahkan!`);
-      }
-
-      setStafNama('');
-      setStafEmail('');
-      setStafPassword('');
-      setStafJabatan('Staf Tata Usaha');
-      await fetchAllData();
-    } catch (err) {
-      showToast(`Gagal menambah akun staf: ${err.message}`, 'error');
-    } finally {
-      setStafSubmitting(false);
-    }
-  };
-
   // Hapus profil staf dari daftar
   const handleDeleteStaf = async (stafObj) => {
     if (stafObj.id === currentUser?.id) {
@@ -451,7 +465,7 @@ export default function App() {
     }
     try {
       const client = getSupabaseClient();
-      if (client && isSupabaseConnected) {
+      if (client) {
         const { error } = await client.from('profil_staf').delete().eq('id', stafObj.id);
         if (error) throw error;
       } else {
@@ -491,6 +505,16 @@ export default function App() {
     return `${nextUrut}/${kodeJenis}/SMK.MN/${sem}/${romawi}/${y}`;
   }, [tanggalSurat, kodeJenis, suratList]);
 
+  const handleDownloadSampleTemplate = async (jenisObj) => {
+    try {
+      const { downloadSampleTemplate } = await import('./utils/docxEngine');
+      downloadSampleTemplate(jenisObj);
+    } catch (err) {
+      console.error(err);
+      showToast(`Gagal mengunduh template: ${err.message}`, 'error');
+    }
+  };
+
   // Fungsi ambil ArrayBuffer template .docx
   const getTemplateArrayBuffer = async (jenisObj) => {
     const localBin = getLocalTemplateBinary(jenisObj.kode);
@@ -506,6 +530,7 @@ export default function App() {
       }
     }
 
+    const { generateSampleTemplateBlob } = await import('./utils/docxEngine');
     const sampleBlob = generateSampleTemplateBlob(jenisObj);
     return await sampleBlob.arrayBuffer();
   };
@@ -534,11 +559,11 @@ export default function App() {
         tahun: suratRow.tahun,
       };
 
-      const outBlob = renderDocxTemplate(templateBuffer, payload);
       const safeNomor = suratRow.nomor_surat_lengkap.replace(/\//g, '-');
       const fileName = `${safeNomor}_${suratRow.perihal.slice(0, 30).replace(/[^a-zA-Z0-9]/g, '_')}.docx`;
 
-      saveAs(outBlob, fileName);
+      const { downloadGeneratedDocx } = await import('./utils/docxEngine');
+      downloadGeneratedDocx(templateBuffer, payload, fileName);
       showToast(`File Word (${fileName}) berhasil di-generate!`);
     } catch (err) {
       console.error(err);
@@ -561,21 +586,14 @@ export default function App() {
       let createdRow = null;
       const client = getSupabaseClient();
 
-      if (client && isSupabaseConnected) {
+      if (client) {
         const payloadInsert = {
           kode_jenis: kodeJenis,
           tanggal_surat: tanggalSurat,
           perihal: perihal.trim(),
           tujuan: tujuan.trim(),
-          data_variabel: {
-            ...dynamicVars,
-            _pembuat: pembuatNama,
-          },
-          nama_pembuat: pembuatNama,
+          data_variabel: { ...dynamicVars },
         };
-        if (currentUser?.id && !currentUser.id.startsWith('local-')) {
-          payloadInsert.dibuat_oleh = currentUser.id;
-        }
 
         const { data, error } = await client
           .from('surat_keluar')
@@ -623,6 +641,7 @@ export default function App() {
     if (!file) return;
     try {
       const arrayBuffer = await file.arrayBuffer();
+      const { extractVariablesFromDocx } = await import('./utils/docxEngine');
       const detectedVars = extractVariablesFromDocx(arrayBuffer);
 
       setLocalTemplateBinary(jenisObj.kode, arrayBuffer);
@@ -630,7 +649,7 @@ export default function App() {
       let templatePath = `templates/Template_${jenisObj.kode}_${Date.now()}.docx`;
       const client = getSupabaseClient();
 
-      if (client && isSupabaseConnected) {
+      if (client) {
         const { error: upErr } = await client.storage
           .from('surat')
           .upload(templatePath, file, { upsert: true });
@@ -680,7 +699,7 @@ export default function App() {
 
     try {
       const client = getSupabaseClient();
-      if (client && isSupabaseConnected) {
+      if (client) {
         if (editingJenis?.id) {
           const { error } = await client
             .from('jenis_surat')
@@ -751,7 +770,7 @@ export default function App() {
     try {
       const newStatus = !jenisObj.aktif;
       const client = getSupabaseClient();
-      if (client && isSupabaseConnected) {
+      if (client) {
         const { error } = await client
           .from('jenis_surat')
           .update({ aktif: newStatus })
@@ -783,7 +802,7 @@ export default function App() {
 
     try {
       const client = getSupabaseClient();
-      if (client && isSupabaseConnected) {
+      if (client) {
         const { error } = await client.from('jenis_surat').delete().eq('id', jenisObj.id);
         if (error) throw error;
       } else {
@@ -811,7 +830,7 @@ export default function App() {
 
     try {
       const client = getSupabaseClient();
-      if (client && isSupabaseConnected) {
+      if (client) {
         const { error } = await client
           .from('surat_keluar')
           .update({ file_arsip_path: cleanUrl })
@@ -834,12 +853,12 @@ export default function App() {
 
   // Ambil nama pembuat untuk ditampilkan di Buku Agenda
   const getNamaPembuatSurat = (s) => {
-    if (s.nama_pembuat) return s.nama_pembuat;
-    if (s.data_variabel?._pembuat) return s.data_variabel._pembuat;
     if (s.dibuat_oleh) {
       const found = stafList.find((st) => st.id === s.dibuat_oleh);
       if (found) return found.nama_lengkap;
     }
+    if (s.nama_pembuat) return s.nama_pembuat;
+    if (s.data_variabel?._pembuat) return s.data_variabel._pembuat;
     return 'Staf TU';
   };
 
@@ -865,12 +884,247 @@ export default function App() {
     return Array.from(yrs).sort((a, b) => b - a);
   }, [suratList]);
 
+  if (isPublicRequestPage) {
+    return (
+      <div className="min-h-screen bg-slate-50 px-4 py-8 sm:py-12">
+        {toast && (
+          <div
+            role="alert"
+            className={`fixed bottom-5 right-5 z-50 flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-lg ${
+              toast.type === 'error'
+                ? 'border-red-200 bg-red-50 text-red-800'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}
+          >
+            {toast.type === 'error' ? (
+              <AlertCircle aria-hidden="true" className="h-5 w-5 shrink-0 text-red-600" />
+            ) : (
+              <CheckCircle2 aria-hidden="true" className="h-5 w-5 shrink-0 text-emerald-600" />
+            )}
+            <span>{toast.msg}</span>
+          </div>
+        )}
+
+        <main className="mx-auto w-full max-w-2xl">
+          <a
+            href="/"
+            className="mb-6 inline-flex min-h-11 items-center text-sm font-medium text-sky-700 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+          >
+            Kembali ke portal staf
+          </a>
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
+            <header className="mb-7">
+              <p className="mb-2 text-sm font-semibold text-sky-700">
+                Tata Usaha · SMK Maritim Nusantara Kupang
+              </p>
+              <h1 className="text-2xl font-bold leading-tight tracking-tight text-slate-950 sm:text-3xl">
+                Form Permohonan Pembuatan Surat
+              </h1>
+              <p className="mt-3 text-sm leading-6 text-slate-600">
+                Isi data berikut agar Tata Usaha dapat menindaklanjuti kebutuhan surat Anda.
+              </p>
+            </header>
+
+            {publicRequestSubmitted ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border border-emerald-200 bg-emerald-50 p-5"
+              >
+                <h2 className="font-semibold text-emerald-900">Permohonan berhasil dikirim</h2>
+                <p className="mt-2 text-sm leading-6 text-emerald-800">
+                  Admin Tata Usaha akan meninjau permohonan dan menghubungi Anda melalui WhatsApp.
+                  Pengiriman ini belum menerbitkan nomor surat.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPublicRequestSubmitted(false)}
+                  className="mt-4 min-h-11 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white transition hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 focus-visible:ring-offset-2"
+                >
+                  Kirim permohonan lain
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handlePublicRequestSubmit} className="space-y-5">
+                <div>
+                  <label htmlFor="request-name" className="mb-1.5 block text-sm font-semibold text-slate-900">
+                    Nama Lengkap <span aria-hidden="true" className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id="request-name"
+                    name="nama_lengkap"
+                    autoComplete="name"
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    value={publicRequest.nama_lengkap}
+                    onChange={(e) =>
+                      setPublicRequest((current) => ({ ...current, nama_lengkap: e.target.value }))
+                    }
+                    placeholder="Masukkan nama lengkap Anda"
+                    className="min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="request-position" className="mb-1.5 block text-sm font-semibold text-slate-900">
+                    Jabatan / Mata Pelajaran <span aria-hidden="true" className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id="request-position"
+                    name="jabatan"
+                    required
+                    minLength={2}
+                    maxLength={120}
+                    value={publicRequest.jabatan}
+                    onChange={(e) =>
+                      setPublicRequest((current) => ({ ...current, jabatan: e.target.value }))
+                    }
+                    placeholder="Contoh: Guru Matematika"
+                    className="min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="request-type" className="mb-1.5 block text-sm font-semibold text-slate-900">
+                    Jenis Surat yang Dibutuhkan <span aria-hidden="true" className="text-red-600">*</span>
+                  </label>
+                  <select
+                    id="request-type"
+                    name="jenis_surat"
+                    required
+                    value={publicRequest.jenis_surat}
+                    onChange={(e) =>
+                      setPublicRequest((current) => ({
+                        ...current,
+                        jenis_surat: e.target.value,
+                        jenis_surat_lainnya: '',
+                      }))
+                    }
+                    className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                  >
+                    {PUBLIC_REQUEST_TYPES.map((type) => (
+                      <option key={type} value={type}>{type}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {publicRequest.jenis_surat === 'Lainnya' && (
+                  <div>
+                    <label htmlFor="request-type-other" className="mb-1.5 block text-sm font-semibold text-slate-900">
+                      Mohon sebutkan jenis surat <span aria-hidden="true" className="text-red-600">*</span>
+                    </label>
+                    <input
+                      id="request-type-other"
+                      name="jenis_surat_lainnya"
+                      required
+                      minLength={2}
+                      maxLength={160}
+                      value={publicRequest.jenis_surat_lainnya}
+                      onChange={(e) =>
+                        setPublicRequest((current) => ({
+                          ...current,
+                          jenis_surat_lainnya: e.target.value,
+                        }))
+                      }
+                      placeholder="Tuliskan jenis surat yang Anda maksud"
+                      className="min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="request-details" className="mb-1.5 block text-sm font-semibold text-slate-900">
+                    Keterangan / Keperluan Tambahan <span aria-hidden="true" className="text-red-600">*</span>
+                  </label>
+                  <textarea
+                    id="request-details"
+                    name="keterangan"
+                    required
+                    minLength={5}
+                    maxLength={2000}
+                    rows={4}
+                    value={publicRequest.keterangan}
+                    onChange={(e) =>
+                      setPublicRequest((current) => ({ ...current, keterangan: e.target.value }))
+                    }
+                    placeholder="Jelaskan keperluan detail surat jika ada"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="request-date" className="mb-1.5 block text-sm font-semibold text-slate-900">
+                    Tanggal Surat Dibutuhkan <span aria-hidden="true" className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id="request-date"
+                    name="tanggal_dibutuhkan"
+                    type="date"
+                    required
+                    min={todayStr}
+                    value={publicRequest.tanggal_dibutuhkan}
+                    onChange={(e) =>
+                      setPublicRequest((current) => ({
+                        ...current,
+                        tanggal_dibutuhkan: e.target.value,
+                      }))
+                    }
+                    className="min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="request-whatsapp" className="mb-1.5 block text-sm font-semibold text-slate-900">
+                    Nomor WhatsApp <span aria-hidden="true" className="text-red-600">*</span>
+                  </label>
+                  <input
+                    id="request-whatsapp"
+                    name="nomor_whatsapp"
+                    type="tel"
+                    autoComplete="tel"
+                    inputMode="tel"
+                    required
+                    minLength={8}
+                    maxLength={20}
+                    pattern="[0-9+() -]{8,20}"
+                    title="Gunakan 8–20 karakter berupa angka, spasi, tanda +, tanda kurung, atau tanda hubung."
+                    value={publicRequest.nomor_whatsapp}
+                    onChange={(e) =>
+                      setPublicRequest((current) => ({
+                        ...current,
+                        nomor_whatsapp: e.target.value,
+                      }))
+                    }
+                    placeholder="Masukkan nomor WhatsApp Anda"
+                    className="min-h-11 w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                  />
+                </div>
+
+                <p className="text-xs leading-5 text-slate-500">
+                  Data permohonan hanya dapat dilihat admin Tata Usaha untuk ditindaklanjuti.
+                </p>
+                <button
+                  type="submit"
+                  disabled={publicRequestSubmitting}
+                  className="min-h-11 w-full rounded-lg bg-slate-950 px-5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600 focus-visible:ring-offset-2 sm:w-auto"
+                >
+                  {publicRequestSubmitting ? 'Mengirim...' : 'Kirim permohonan'}
+                </button>
+              </form>
+            )}
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   // =========================================================================
   // TAMPILAN HALAMAN LOGIN (JIKA STAF BELUM LOGIN)
   // =========================================================================
-  if (!authChecking && !currentUser) {
+  if (authMode === 'update_password' || (!authChecking && !currentUser)) {
     return (
-      <div className="min-h-screen bg-slate-900 flex flex-col justify-center items-center p-4">
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4">
         {toast && (
           <div
             className={`fixed bottom-5 right-5 z-50 flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium ${
@@ -888,14 +1142,14 @@ export default function App() {
           </div>
         )}
 
-        <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 p-7">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 p-7">
           <div className="flex items-center gap-3 mb-6">
             <div className="w-11 h-11 rounded-xl bg-sky-600 flex items-center justify-center text-white font-bold text-lg shadow-sm">
               MN
             </div>
             <div>
               <h1 className="font-bold text-base text-slate-900 leading-tight">
-                Sistem Penomoran & Arsip Surat
+                Administrasi Surat
               </h1>
               <p className="text-xs text-slate-500">
                 SMK Maritim Nusantara Kupang
@@ -903,121 +1157,209 @@ export default function App() {
             </div>
           </div>
 
-          {!hasRegisteredAccounts ? (
-            <div className="flex rounded-xl bg-slate-100 p-1 mb-5">
-              <button
-                type="button"
-                onClick={() => setAuthMode('login')}
-                className={`flex-1 py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
-                  authMode === 'login'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Masuk (Login Staf)
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthMode('register_first')}
-                className={`flex-1 py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
-                  authMode === 'register_first'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Setup Akun Admin Pertama
-              </button>
-            </div>
-          ) : (
-            <div className="mb-5 pb-3 border-b border-slate-100">
-              <span className="text-xs font-semibold text-slate-700">
-                Masuk dengan Akun Staf Terdaftar
-              </span>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Penambahan akun staf baru hanya dapat dilakukan dari dalam aplikasi oleh Admin/Staf.
+          {authMode === 'update_password' ? (
+            <>
+              <h2 className="text-lg font-bold text-slate-900 mb-1">Buat Password Baru</h2>
+              <p className="text-sm text-slate-500 mb-5">
+                Masukkan password baru untuk akun Anda.
               </p>
-            </div>
-          )}
-
-          <form onSubmit={handleAuthSubmit} className="space-y-4">
-            {authMode === 'register_first' && (
-              <>
+              <form onSubmit={handlePasswordUpdate} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nama Lengkap Staf / Pemohon *
+                  <label htmlFor="new-password" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Password Baru *
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="new-password"
+                      type={showNewPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      placeholder="Minimal 6 karakter"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className="w-full h-11 rounded-xl border border-slate-300 px-3.5 pr-12 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      minLength={6}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((visible) => !visible)}
+                      aria-label={showNewPassword ? 'Sembunyikan password baru' : 'Tampilkan password baru'}
+                      aria-pressed={showNewPassword}
+                      className="absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-r-xl text-slate-500 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-sky-500"
+                    >
+                      {showNewPassword ? (
+                        <EyeOff aria-hidden="true" className="w-4 h-4" />
+                      ) : (
+                        <Eye aria-hidden="true" className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="confirm-password" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Konfirmasi Password Baru *
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="confirm-password"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      placeholder="Ulangi password baru"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="w-full h-11 rounded-xl border border-slate-300 px-3.5 pr-12 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      minLength={6}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((visible) => !visible)}
+                      aria-label={showConfirmPassword ? 'Sembunyikan konfirmasi password' : 'Tampilkan konfirmasi password'}
+                      aria-pressed={showConfirmPassword}
+                      className="absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-r-xl text-slate-500 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-sky-500"
+                    >
+                      {showConfirmPassword ? (
+                        <EyeOff aria-hidden="true" className="w-4 h-4" />
+                      ) : (
+                        <Eye aria-hidden="true" className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={authLoading || authChecking}
+                  className="w-full flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-xs transition cursor-pointer"
+                >
+                  <Lock className="w-4 h-4" />
+                  {authLoading ? 'Menyimpan...' : 'Simpan Password Baru'}
+                </button>
+              </form>
+            </>
+          ) : authMode === 'forgot_password' ? (
+            <>
+              <h2 className="text-lg font-bold text-slate-900 mb-1">Lupa Password</h2>
+              <p className="text-sm text-slate-500 mb-5">
+                Kami akan mengirim tautan pemulihan jika email terdaftar.
+              </p>
+              <form onSubmit={handlePasswordResetRequest} className="space-y-4">
+                <div>
+                  <label htmlFor="recovery-email" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Email Akun *
                   </label>
                   <input
-                    type="text"
-                    placeholder="Contoh: Budi Santoso, S.Pd"
-                    value={loginNama}
-                    onChange={(e) => setLoginNama(e.target.value)}
+                    id="recovery-email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="nama@smkmn.sch.id"
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
                     required
                   />
                 </div>
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="w-full bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-xs transition cursor-pointer"
+                >
+                  {authLoading ? 'Mengirim...' : 'Kirim Tautan Pemulihan'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthMode('login')}
+                  className="w-full text-sky-600 hover:underline font-medium text-sm py-2"
+                >
+                  Kembali ke login
+                </button>
+              </form>
+            </>
+          ) : (
+            <>
+              <form onSubmit={handleAuthSubmit} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Jabatan / Bagian
+                    Email *
                   </label>
                   <input
-                    type="text"
-                    placeholder="Contoh: Staf Tata Usaha / Waka Kurikulum"
-                    value={loginJabatan}
-                    onChange={(e) => setLoginJabatan(e.target.value)}
+                    type="email"
+                    placeholder="nama@smkmn.sch.id"
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    required
                   />
                 </div>
-              </>
-            )}
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Email Staf *
-              </label>
-              <input
-                type="email"
-                placeholder="nama@smkmn.sch.id"
-                value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
-                required
-              />
-            </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Password *
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showLoginPassword ? 'text' : 'password'}
+                      placeholder="Minimal 6 karakter"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      className="w-full h-11 rounded-xl border border-slate-300 px-3.5 pr-12 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPassword((visible) => !visible)}
+                      aria-label={showLoginPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                      aria-pressed={showLoginPassword}
+                      className="absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-r-xl text-slate-500 hover:text-slate-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-sky-500"
+                    >
+                      {showLoginPassword ? (
+                        <EyeOff aria-hidden="true" className="w-4 h-4" />
+                      ) : (
+                        <Eye aria-hidden="true" className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Password *
-              </label>
-              <input
-                type="password"
-                placeholder="Minimal 6 karakter"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
-                required
-              />
-            </div>
+                {authMode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => setAuthMode('forgot_password')}
+                    className="text-sm text-sky-600 hover:underline font-medium"
+                  >
+                    Lupa password?
+                  </button>
+                )}
 
-            <button
-              type="submit"
-              disabled={authLoading}
-              className="w-full flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-xs transition cursor-pointer"
-            >
-              <Lock className="w-4 h-4" />
-              {authLoading
-                ? 'Memproses...'
-                : authMode === 'login'
-                ? 'Masuk ke Aplikasi'
-                : 'Buat Akun & Masuk'}
-            </button>
-          </form>
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="w-full flex items-center justify-center gap-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-sm shadow-xs transition cursor-pointer"
+                >
+                  <Lock className="w-4 h-4" />
+                  {authLoading ? 'Memproses...' : 'Masuk ke Aplikasi'}
+                </button>
+                {authMode === 'login' && (
+                  <a
+                    href="/?form=permohonan"
+                    className="block min-h-11 pt-3 text-center text-sm font-medium text-sky-700 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                  >
+                    Guru umum? Ajukan permohonan surat
+                  </a>
+                )}
+              </form>
+            </>
+          )}
 
-          {(!isSupabaseConnected || !hasRegisteredAccounts) && (
+          {!isSupabaseConnected && (
             <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
               <span>
                 Status DB:{' '}
                 <strong className={isSupabaseConnected ? 'text-emerald-600' : 'text-amber-600'}>
-                  {isSupabaseConnected ? 'Supabase Online' : 'Simulasi Lokal'}
+                  {isSupabaseConnected
+                    ? 'Supabase Online'
+                    : hasSupabaseConfig
+                      ? 'Supabase belum terhubung'
+                      : 'Simulasi Lokal'}
                 </strong>
               </span>
               <button
@@ -1077,7 +1419,6 @@ export default function App() {
                   onClick={() => {
                     saveSupabaseConfig(sbUrl, sbAnon);
                     setShowConfigModal(false);
-                    fetchAllData();
                     showToast('Konfigurasi Supabase disimpan!');
                   }}
                   className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-semibold text-xs"
@@ -1113,31 +1454,27 @@ export default function App() {
       )}
 
       {/* Header */}
-      <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 text-slate-900 backdrop-blur">
+        <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-400 font-bold text-lg">
+            <div className="w-10 h-10 rounded-xl bg-slate-900 flex items-center justify-center text-white font-bold text-lg">
               MN
             </div>
             <div>
-              <h1 className="font-bold text-base sm:text-lg leading-tight">
-                Sistem Penomoran & Arsip Surat Keluar
-              </h1>
-              <p className="text-xs text-slate-400">
-                SMK Maritim Nusantara Kupang
-              </p>
+              <h1 className="font-bold text-base sm:text-lg leading-tight">Administrasi Surat</h1>
+              <p className="text-xs text-slate-500">SMK Maritim Nusantara Kupang</p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             {/* Badge Staf Aktif */}
             {currentUser && (
-              <div className="flex items-center gap-2 bg-slate-800/90 border border-slate-700 px-3 py-1.5 rounded-lg text-xs">
-                <UserCheck className="w-3.5 h-3.5 text-sky-400" />
-                <span className="font-semibold text-slate-200">
+              <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-lg text-xs">
+                <UserCheck className="w-3.5 h-3.5 text-sky-700" />
+                <span className="font-semibold text-slate-800">
                   {currentUser.nama_lengkap}
                 </span>
-                <span className="text-slate-400 hidden sm:inline">
+                <span className="text-slate-500 hidden sm:inline">
                   ({currentUser.jabatan})
                 </span>
               </div>
@@ -1148,21 +1485,25 @@ export default function App() {
                 onClick={() => setShowConfigModal(true)}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
                   isSupabaseConnected
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
-                    : 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                    : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
                 }`}
                 title="Pengaturan Database Supabase (Khusus Admin)"
               >
                 <Database className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">
-                  {isSupabaseConnected ? 'Supabase' : 'Simulasi'}
+                  {isSupabaseConnected
+                    ? 'Supabase'
+                    : hasSupabaseConfig
+                      ? 'Koneksi gagal'
+                      : 'Simulasi'}
                 </span>
               </button>
             )}
 
             <button
               onClick={handleLogout}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-red-500/10 border border-red-500/30 text-red-300 hover:bg-red-500/20 transition cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 transition cursor-pointer"
               title="Keluar (Logout)"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -1172,79 +1513,108 @@ export default function App() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="max-w-6xl mx-auto px-4 flex flex-wrap gap-1 border-t border-slate-800/80 pt-1">
+        <nav className="max-w-7xl mx-auto px-4 pb-2 flex flex-wrap gap-1">
           <button
             onClick={() => setActiveTab('buat')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition cursor-pointer ${
+            aria-current={activeTab === 'buat' ? 'page' : undefined}
+            className={`flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer ${
               activeTab === 'buat'
-                ? 'border-sky-400 text-sky-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
             <FileText className="w-4 h-4" />
-            1. Buat Nomor & Word (.docx)
+            Buat Surat
           </button>
           <button
             onClick={() => setActiveTab('agenda')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition cursor-pointer ${
+            aria-current={activeTab === 'agenda' ? 'page' : undefined}
+            className={`flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer ${
               activeTab === 'agenda'
-                ? 'border-sky-400 text-sky-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
             <BookOpen className="w-4 h-4" />
-            2. Buku Agenda ({suratList.length})
+            Agenda
+            <span className={`text-xs ${activeTab === 'agenda' ? 'text-slate-300' : 'text-slate-400'}`}>
+              {suratList.length}
+            </span>
           </button>
-          <button
-            onClick={() => setActiveTab('master')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition cursor-pointer ${
-              activeTab === 'master'
-                ? 'border-sky-400 text-sky-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            3. Master Kode & Template DOCX ({jenisList.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('staf')}
-            className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition cursor-pointer ${
-              activeTab === 'staf'
-                ? 'border-sky-400 text-sky-400'
-                : 'border-transparent text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            4. Daftar Akun Staf ({stafList.length})
-          </button>
-        </div>
+          {isAdminUser && (
+            <button
+              onClick={() => setActiveTab('master')}
+              aria-current={activeTab === 'master' ? 'page' : undefined}
+              className={`flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer ${
+                activeTab === 'master'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Settings className="w-4 h-4" />
+              Jenis Surat
+              <span className={`text-xs ${activeTab === 'master' ? 'text-slate-300' : 'text-slate-400'}`}>
+                {jenisList.length}
+              </span>
+            </button>
+          )}
+          {isAdminUser && (
+            <button
+              onClick={() => setActiveTab('staf')}
+              aria-current={activeTab === 'staf' ? 'page' : undefined}
+              className={`flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer ${
+                activeTab === 'staf'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Users className="w-4 h-4" />
+              Staf
+              <span className={`text-xs ${activeTab === 'staf' ? 'text-slate-300' : 'text-slate-400'}`}>
+                {stafList.length}
+              </span>
+            </button>
+          )}
+          {isAdminUser && hasSupabaseConfig && (
+            <button
+              onClick={() => {
+                setActiveTab('permohonan');
+                fetchPermohonan();
+              }}
+              aria-current={activeTab === 'permohonan' ? 'page' : undefined}
+              className={`flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-sm font-medium rounded-xl transition cursor-pointer ${
+                activeTab === 'permohonan'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4" />
+              Permohonan
+              <span className={`text-xs ${activeTab === 'permohonan' ? 'text-slate-300' : 'text-slate-400'}`}>
+                {permohonanList.length}
+              </span>
+            </button>
+          )}
+        </nav>
       </header>
 
       {/* Main Content */}
-      <main className="max-w-6xl w-full mx-auto px-4 py-6 flex-1">
+      <main className="max-w-7xl w-full mx-auto px-4 py-8 flex-1">
         {/* ================================================================= */}
         {/* TAB 1: BUAT NOMOR SURAT & GENERATE DOCX                           */}
         {/* ================================================================= */}
         {activeTab === 'buat' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-xs p-6">
-              <div className="flex items-center justify-between mb-5">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+              <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    Terbitkan Nomor Surat Baru
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Diajukan oleh:{' '}
-                    <strong className="text-slate-700">
-                      {currentUser?.nama_lengkap} ({currentUser?.jabatan})
-                    </strong>
-                  </p>
+                  <h2 className="text-xl font-bold tracking-tight text-slate-900">Terbitkan Surat</h2>
                 </div>
                 <div className="text-right">
-                  <span className="text-[11px] uppercase tracking-wider text-slate-400 block">
-                    Estimasi Nomor Berikutnya
+                  <span className="text-xs font-medium text-slate-500 block">
+                    Nomor berikutnya
                   </span>
-                  <span className="font-mono text-sm font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-md inline-block mt-0.5">
+                  <span className="font-mono text-sm font-semibold text-slate-800 bg-slate-100 px-3 py-1.5 rounded-lg inline-block mt-1">
                     {previewNomor}
                   </span>
                 </div>
@@ -1259,7 +1629,7 @@ export default function App() {
                     <select
                       value={kodeJenis}
                       onChange={(e) => setKodeJenis(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 bg-white"
+                      className="w-full rounded-lg border border-slate-300 px-3.5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 bg-white"
                       required
                     >
                       {jenisList
@@ -1280,7 +1650,7 @@ export default function App() {
                       type="date"
                       value={tanggalSurat}
                       onChange={(e) => setTanggalSurat(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      className="w-full rounded-lg border border-slate-300 px-3.5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
                       required
                     />
                   </div>
@@ -1295,7 +1665,7 @@ export default function App() {
                     placeholder="Contoh: Kepala KSOP Kelas III Kupang"
                     value={tujuan}
                     onChange={(e) => setTujuan(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
                     required
                   />
                 </div>
@@ -1309,24 +1679,21 @@ export default function App() {
                     placeholder="Contoh: Permohonan Izin Praktik Kerja Lapangan (PKL)"
                     value={perihal}
                     onChange={(e) => setPerihal(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="w-full rounded-lg border border-slate-300 px-3.5 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
                     required
                   />
                 </div>
 
                 {/* Variabel Dinamis dari Template .docx */}
                 {currentTemplateVars.length > 0 && (
-                  <div className="pt-3 border-t border-slate-100">
+                  <div className="pt-4 border-t border-slate-100">
                     <div className="flex items-center justify-between mb-2.5">
                       <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5 text-sky-600" />
-                        Isian Variabel Template Word ({selectedJenisObj?.kode})
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        Otomatis mengisi tag {'{...}'} di file .docx
+                        Data tambahan
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
                       {currentTemplateVars.map((varName) => (
                         <div key={varName}>
                           <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -1354,7 +1721,7 @@ export default function App() {
                 )}
 
                 <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
-                  <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                  <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={autoGenerateDocx}
@@ -1367,7 +1734,7 @@ export default function App() {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="flex items-center gap-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold px-5 py-2.5 rounded-xl text-sm shadow-xs transition cursor-pointer"
+                    className="flex items-center gap-2 bg-sky-700 hover:bg-sky-800 disabled:opacity-50 text-white font-semibold px-5 py-3 rounded-xl text-sm transition cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     {loading ? 'Memproses...' : 'Simpan & Terbitkan Nomor'}
@@ -1379,19 +1746,20 @@ export default function App() {
             {/* Panel Kanan: Hasil Nomor Terakhir & Info Template */}
             <div className="space-y-4">
               {lastCreatedSurat ? (
-                <div className="bg-emerald-900 text-white rounded-2xl p-5 shadow-md border border-emerald-700">
-                  <span className="text-[11px] uppercase tracking-wider text-emerald-300 font-semibold">
-                    Nomor Surat Berhasil Terbit
+                <div className="bg-white rounded-2xl p-5 shadow-sm border border-emerald-200">
+                  <span className="text-sm font-semibold text-emerald-700 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4" />
+                    Surat berhasil diterbitkan
                   </span>
-                  <div className="mt-2 bg-emerald-950/70 border border-emerald-700/80 rounded-xl p-3.5 flex items-center justify-between gap-2">
-                    <span className="font-mono text-base font-bold text-emerald-200 break-all">
+                  <div className="mt-3 bg-emerald-50 border border-emerald-100 rounded-xl p-3.5 flex items-center justify-between gap-2">
+                    <span className="font-mono text-base font-semibold text-slate-900 break-all">
                       {lastCreatedSurat.nomor_surat_lengkap}
                     </span>
                     <button
                       onClick={() =>
                         handleCopy(lastCreatedSurat.nomor_surat_lengkap, 'last')
                       }
-                      className="p-2 rounded-lg bg-emerald-800 hover:bg-emerald-700 text-white shrink-0 transition"
+                      className="p-2 rounded-lg bg-white border border-emerald-200 hover:bg-emerald-100 text-emerald-800 shrink-0 transition"
                       title="Salin Nomor Surat"
                     >
                       {copiedId === 'last' ? (
@@ -1401,7 +1769,7 @@ export default function App() {
                       )}
                     </button>
                   </div>
-                  <div className="mt-3 text-xs text-emerald-100 space-y-1">
+                  <div className="mt-4 text-sm text-slate-600 space-y-2">
                     <p>
                       <strong>Perihal:</strong> {lastCreatedSurat.perihal}
                     </p>
@@ -1414,34 +1782,33 @@ export default function App() {
                   </div>
                   <button
                     onClick={() => handleGenerateDocxFromRow(lastCreatedSurat)}
-                    className="mt-4 w-full flex items-center justify-center gap-2 bg-white text-emerald-950 hover:bg-emerald-50 font-semibold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer"
+                    className="mt-4 w-full flex items-center justify-center gap-2 bg-emerald-700 text-white hover:bg-emerald-800 font-semibold py-2.5 px-4 rounded-xl text-sm transition cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
                     Download Ulang Word (.docx)
                   </button>
                 </div>
               ) : (
-                <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                  <h3 className="text-sm font-bold text-slate-800 mb-1">
-                    Cara Kerja Template .DOCX
-                  </h3>
-                  <p className="text-xs text-slate-600 leading-relaxed mb-3">
-                    Aplikasi ini otomatis mengisi placeholder kurung kurawal di dalam dokumen Microsoft Word Anda:
-                  </p>
-                  <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 font-mono text-xs text-slate-700 space-y-1">
-                    <div>{'{nomor_surat}'} → {previewNomor}</div>
-                    <div>{'{tanggal_indo}'} → {formatTanggalIndo(tanggalSurat)}</div>
-                    <div>{'{perihal}'} → Perihal surat</div>
-                    <div>{'{tujuan}'} → Tujuan surat</div>
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-sky-50 flex items-center justify-center shrink-0">
+                      <FileDown className="w-4 h-4 text-sky-700" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">Template Word</h3>
+                      <p className="text-sm text-slate-500 mt-1">
+                        Contoh untuk {selectedJenisObj?.nama_jenis || 'jenis surat ini'}.
+                      </p>
+                    </div>
                   </div>
                   <button
                     onClick={() =>
-                      selectedJenisObj && downloadSampleTemplate(selectedJenisObj)
+                      selectedJenisObj && handleDownloadSampleTemplate(selectedJenisObj)
                     }
-                    className="mt-3 w-full flex items-center justify-center gap-2 border border-slate-300 hover:bg-slate-100 text-slate-700 font-medium py-2 px-3 rounded-xl text-xs transition cursor-pointer"
+                    className="mt-5 w-full flex items-center justify-center gap-2 border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium py-2.5 px-3 rounded-xl text-sm transition cursor-pointer"
                   >
-                    <FileDown className="w-4 h-4 text-sky-600" />
-                    Unduh Contoh Template .docx ({kodeJenis})
+                    <Download className="w-4 h-4" />
+                    Unduh contoh
                   </button>
                 </div>
               )}
@@ -1453,16 +1820,9 @@ export default function App() {
         {/* TAB 2: BUKU AGENDA SURAT KELUAR                                   */}
         {/* ================================================================= */}
         {activeTab === 'agenda' && (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
             <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">
-                  Buku Agenda Surat Keluar
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Arsip seluruh nomor surat beserta tracking staf pembuat & tautan Google Drive.
-                </p>
-              </div>
+              <h2 className="text-xl font-bold tracking-tight text-slate-900">Agenda Surat</h2>
 
               <div className="flex flex-wrap items-center gap-2.5">
                 <div className="relative">
@@ -1472,14 +1832,14 @@ export default function App() {
                     placeholder="Cari nomor, perihal, pembuat..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-sky-500 w-60"
+                    className="pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 w-60"
                   />
                 </div>
 
                 <select
                   value={filterJenis}
                   onChange={(e) => setFilterJenis(e.target.value)}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white"
+                  className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                 >
                   <option value="ALL">Semua Jenis</option>
                   {jenisList.map((j) => (
@@ -1492,7 +1852,7 @@ export default function App() {
                 <select
                   value={filterTahun}
                   onChange={(e) => setFilterTahun(e.target.value)}
-                  className="rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white"
+                  className="rounded-lg border border-slate-300 px-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
                 >
                   <option value="ALL">Semua Tahun</option>
                   {availableYears.map((yr) => (
@@ -1504,7 +1864,7 @@ export default function App() {
 
                 <button
                   onClick={fetchAllData}
-                  className="p-2 rounded-xl border border-slate-300 hover:bg-slate-100 text-slate-600"
+                  className="p-2.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-600 transition cursor-pointer"
                   title="Refresh Data"
                 >
                   <RefreshCw className="w-4 h-4" />
@@ -1520,7 +1880,7 @@ export default function App() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                       <th className="py-3 px-3">No. Urut</th>
                       <th className="py-3 px-3">Nomor Surat Lengkap</th>
                       <th className="py-3 px-3">Tanggal</th>
@@ -1531,7 +1891,7 @@ export default function App() {
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
                     {filteredSurat.map((s) => (
-                      <tr key={s.id} className="hover:bg-slate-50/80">
+                      <tr key={s.id} className="transition-colors hover:bg-slate-50">
                         <td className="py-3 px-3 font-mono text-xs text-slate-500">
                           #{String(s.nomor_urut).padStart(3, '0')} ({s.tahun})
                         </td>
@@ -1597,21 +1957,23 @@ export default function App() {
                               </a>
                             )}
 
-                            <button
-                              onClick={() => {
-                                setEditingLinkRow(s);
-                                setDriveLinkInput(s.file_arsip_path || '');
-                              }}
-                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs transition cursor-pointer"
-                              title={
-                                s.file_arsip_path
-                                  ? 'Ubah Link Google Drive Arsip PDF'
-                                  : 'Tautkan Link Google Drive Scan PDF'
-                              }
-                            >
-                              <Link2 className="w-3.5 h-3.5" />
-                              {s.file_arsip_path ? '' : 'Link Drive'}
-                            </button>
+                            {(isAdminUser || s.dibuat_oleh === currentUser?.id) && (
+                              <button
+                                onClick={() => {
+                                  setEditingLinkRow(s);
+                                  setDriveLinkInput(s.file_arsip_path || '');
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs transition cursor-pointer"
+                                title={
+                                  s.file_arsip_path
+                                    ? 'Ubah Link Google Drive Arsip PDF'
+                                    : 'Tautkan Link Google Drive Scan PDF'
+                                }
+                              >
+                                <Link2 className="w-3.5 h-3.5" />
+                                {s.file_arsip_path ? '' : 'Link Drive'}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1626,15 +1988,12 @@ export default function App() {
         {/* ================================================================= */}
         {/* TAB 3: MASTER KODE SURAT & TEMPLATE DOCX                          */}
         {/* ================================================================= */}
-        {activeTab === 'master' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 h-fit">
-              <h3 className="text-base font-bold text-slate-900 mb-1">
-                {editingJenis ? `Edit Kode Surat (${editingJenis.kode})` : 'Tambah Kode Surat Baru'}
+        {activeTab === 'master' && isAdminUser && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 h-fit">
+              <h3 className="text-lg font-semibold text-slate-900 mb-5">
+                {editingJenis ? `Edit ${editingJenis.kode}` : 'Tambah Jenis Surat'}
               </h3>
-              <p className="text-xs text-slate-500 mb-4">
-                Kode surat dapat ditambah, diedit, atau dinonaktifkan kapan saja.
-              </p>
 
               <form onSubmit={handleSaveJenis} className="space-y-3.5">
                 <div>
@@ -1667,7 +2026,7 @@ export default function App() {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Variabel Tambahan di Template Word (pisahkan koma)
+                    Variabel Template (pisahkan koma)
                   </label>
                   <input
                     type="text"
@@ -1676,9 +2035,6 @@ export default function App() {
                     onChange={(e) => setFormVarsText(e.target.value)}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
-                  <span className="text-[11px] text-slate-400 block mt-1">
-                    Tips: Jika Anda meng-upload file .docx di tabel kanan, variabel ini akan terisi otomatis!
-                  </span>
                 </div>
 
                 <div className="flex items-center gap-2 pt-2">
@@ -1706,16 +2062,13 @@ export default function App() {
               </form>
             </div>
 
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
               <div className="mb-4">
-                <h3 className="text-base font-bold text-slate-900">
-                  Daftar Kode Surat & File Template (.docx)
+                <h3 className="text-lg font-semibold text-slate-900">
+                  Jenis & Template Surat
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Upload file Word (.docx) yang berisi tag seperti{' '}
-                  <code className="bg-slate-100 px-1 rounded">{'{nomor_surat}'}</code>,{' '}
-                  <code className="bg-slate-100 px-1 rounded">{'{perihal}'}</code>,{' '}
-                  <code className="bg-slate-100 px-1 rounded">{'{nama_taruna}'}</code>. Sistem otomatis mendeteksi tag di dalamnya.
+                <p className="text-sm text-slate-500 mt-1">
+                  Unggah .docx untuk mendeteksi variabel otomatis.
                 </p>
               </div>
 
@@ -1723,7 +2076,7 @@ export default function App() {
                 {jenisList.map((j) => (
                   <div
                     key={j.id}
-                    className={`py-3.5 flex flex-wrap items-center justify-between gap-3 ${
+                    className={`py-4 flex flex-col items-start gap-3 ${
                       !j.aktif ? 'opacity-50' : ''
                     }`}
                   >
@@ -1761,15 +2114,15 @@ export default function App() {
 
                     <div className="flex flex-wrap items-center gap-2">
                       <button
-                        onClick={() => downloadSampleTemplate(j)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs"
+                        onClick={() => handleDownloadSampleTemplate(j)}
+                        className="inline-flex min-h-9 items-center gap-1.5 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs transition cursor-pointer"
                         title="Unduh contoh file Word (.docx) untuk kode ini"
                       >
                         <FileDown className="w-3.5 h-3.5 text-slate-500" />
                         Contoh .docx
                       </button>
 
-                      <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 font-medium text-xs cursor-pointer transition">
+                      <label className="inline-flex min-h-9 items-center gap-1.5 px-3 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 font-medium text-xs cursor-pointer transition">
                         <Upload className="w-3.5 h-3.5" />
                         Upload Template .docx
                         <input
@@ -1791,28 +2144,31 @@ export default function App() {
                           setFormNama(j.nama_jenis);
                           setFormVarsText((j.variabel_template || []).join(', '));
                         }}
-                        className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600"
+                        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 transition cursor-pointer"
                         title="Edit Kode / Nama"
+                        aria-label={`Edit ${j.nama_jenis}`}
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
 
                       <button
                         onClick={() => handleToggleAktifJenis(j)}
-                        className={`p-1.5 rounded-lg border ${
+                        className={`h-9 w-9 inline-flex items-center justify-center rounded-lg border transition cursor-pointer ${
                           j.aktif
                             ? 'border-amber-200 hover:bg-amber-50 text-amber-600'
                             : 'border-emerald-200 hover:bg-emerald-50 text-emerald-600'
                         }`}
                         title={j.aktif ? 'Nonaktifkan Kode' : 'Aktifkan Kode'}
+                        aria-label={`${j.aktif ? 'Nonaktifkan' : 'Aktifkan'} ${j.nama_jenis}`}
                       >
                         <Power className="w-3.5 h-3.5" />
                       </button>
 
                       <button
                         onClick={() => handleDeleteJenis(j)}
-                        className="p-1.5 rounded-lg border border-red-200 hover:bg-red-50 text-red-600"
+                        className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-red-200 hover:bg-red-50 text-red-600 transition cursor-pointer"
                         title="Hapus Kode Surat"
+                        aria-label={`Hapus ${j.nama_jenis}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1827,97 +2183,27 @@ export default function App() {
         {/* ================================================================= */}
         {/* TAB 4: DAFTAR AKUN STAF (KELOLA USER PEMOHON SURAT)               */}
         {/* ================================================================= */}
-        {activeTab === 'staf' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Form Daftarkan Akun Staf Baru */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 h-fit">
-              <div className="flex items-center gap-2 mb-1">
+        {activeTab === 'staf' && isAdminUser && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 h-fit">
+              <div className="flex items-center gap-2 mb-3">
                 <UserPlus className="w-4 h-4 text-sky-600" />
-                <h3 className="text-base font-bold text-slate-900">
-                  Daftarkan Akun Staf Baru
+                <h3 className="text-lg font-semibold text-slate-900">
+                  Undang Staf
                 </h3>
               </div>
-              <p className="text-xs text-slate-500 mb-4">
-                Buat akun login untuk staf Tata Usaha atau guru agar setiap pengajuan nomor surat tercatat atas nama mereka.
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Undang akun melalui Supabase Authentication → Users. Profil staf dibuat otomatis setelah undangan.
               </p>
-
-              <form onSubmit={handleAddStafAccount} className="space-y-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nama Lengkap & Gelar *
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: Maria Fransiska, S.Kom"
-                    value={stafNama}
-                    onChange={(e) => setStafNama(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Jabatan / Unit Kerja *
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: Staf Tata Usaha / Kaprodi Teknika"
-                    value={stafJabatan}
-                    onChange={(e) => setStafJabatan(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Email Login *
-                  </label>
-                  <input
-                    type="email"
-                    placeholder="maria@smkmn.sch.id"
-                    value={stafEmail}
-                    onChange={(e) => setStafEmail(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Password Awal *
-                  </label>
-                  <input
-                    type="password"
-                    placeholder="Minimal 6 karakter"
-                    value={stafPassword}
-                    onChange={(e) => setStafPassword(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
-                    required
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={stafSubmitting}
-                  className="w-full bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition cursor-pointer"
-                >
-                  {stafSubmitting ? 'Mendaftarkan...' : '+ Buat Akun Staf'}
-                </button>
-              </form>
             </div>
 
             {/* Tabel Daftar Akun Staf & Statistik Surat */}
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-5">
               <div className="flex items-center justify-between mb-4">
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Daftar Akun Staf Terdaftar
+                  <h3 className="text-lg font-semibold text-slate-900">
+                    Staf Terdaftar
                   </h3>
-                  <p className="text-xs text-slate-500">
-                    Daftar pengguna yang memiliki akses login beserta jumlah surat yang telah diterbitkan.
-                  </p>
                 </div>
                 <button
                   onClick={fetchAllData}
@@ -1936,7 +2222,7 @@ export default function App() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-400">
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                         <th className="py-3 px-3">Nama Staf</th>
                         <th className="py-3 px-3">Jabatan</th>
                         <th className="py-3 px-3">Email Login</th>
@@ -1955,7 +2241,7 @@ export default function App() {
                         const isMe = st.id === currentUser?.id;
 
                         return (
-                          <tr key={st.id} className="hover:bg-slate-50/80">
+                          <tr key={st.id} className="transition-colors hover:bg-slate-50">
                             <td className="py-3 px-3 font-semibold text-slate-900 text-xs">
                               {st.nama_lengkap}
                               {isMe && (
@@ -1995,6 +2281,97 @@ export default function App() {
               )}
             </div>
           </div>
+        )}
+
+        {activeTab === 'permohonan' && isAdminUser && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold tracking-tight text-slate-900">
+                  Permohonan Guru
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Tinjau kebutuhan surat dan hubungi pemohon melalui WhatsApp.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={fetchPermohonan}
+                disabled={permohonanLoading}
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+              >
+                <RefreshCw className={`h-4 w-4 ${permohonanLoading ? 'animate-spin' : ''}`} />
+                Muat ulang
+              </button>
+            </div>
+
+            {permohonanLoading ? (
+              <p className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                Memuat permohonan...
+              </p>
+            ) : permohonanList.length === 0 ? (
+              <p className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                Belum ada permohonan.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {permohonanList.map((request) => (
+                  <article
+                    key={request.id}
+                    className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <h3 className="font-semibold text-slate-900">{request.nama_lengkap}</h3>
+                        <p className="mt-0.5 text-sm text-slate-600">{request.jabatan}</p>
+                      </div>
+                      <time
+                        dateTime={request.created_at}
+                        className="text-xs text-slate-500"
+                      >
+                        Dikirim {new Date(request.created_at).toLocaleString('id-ID')}
+                      </time>
+                    </div>
+                    <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+                      <div>
+                        <dt className="text-xs font-medium text-slate-500">Jenis surat</dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {request.jenis_surat === 'Lainnya'
+                            ? request.jenis_surat_lainnya
+                            : request.jenis_surat}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-medium text-slate-500">Dibutuhkan</dt>
+                        <dd className="mt-1 font-medium text-slate-800">
+                          {new Date(`${request.tanggal_dibutuhkan}T00:00:00`).toLocaleDateString('id-ID')}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs font-medium text-slate-500">WhatsApp</dt>
+                        <dd className="mt-1">
+                          <a
+                            href={`https://wa.me/${request.nomor_whatsapp.replace(/\D/g, '')}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-medium text-sky-700 underline decoration-sky-300 underline-offset-2 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                          >
+                            {request.nomor_whatsapp}
+                          </a>
+                        </dd>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <dt className="text-xs font-medium text-slate-500">Keterangan</dt>
+                        <dd className="mt-1 whitespace-pre-wrap text-slate-800">
+                          {request.keterangan}
+                        </dd>
+                      </div>
+                    </dl>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
         )}
       </main>
 
