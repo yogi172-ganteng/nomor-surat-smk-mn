@@ -24,3 +24,16 @@ export function formatTanggalIndo(dateStr) {
   if (!y || !m || !d) return dateStr;
   return `${d} ${bulanIndo[m - 1]} ${y}`;
 }
+
+export function getLocalTodayDate(now = new Date()) {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function normalizeWhatsappNumber(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
+}

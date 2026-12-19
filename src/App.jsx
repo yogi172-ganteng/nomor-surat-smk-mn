@@ -47,6 +47,8 @@ import {
 } from './utils/localSimulator';
 import {
   formatTanggalIndo,
+  getLocalTodayDate,
+  normalizeWhatsappNumber,
   RESERVED_VARS,
 } from './utils/docxUtils';
 
@@ -69,7 +71,11 @@ const EMPTY_PUBLIC_REQUEST = {
   keterangan: '',
   tanggal_dibutuhkan: '',
   nomor_whatsapp: '',
+  website: '',
 };
+
+const PUBLIC_REQUEST_COOLDOWN_MS = 60_000;
+const PUBLIC_REQUEST_COOLDOWN_KEY = 'smk_mn_last_public_request_ts';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('buat'); // 'buat' | 'agenda' | 'master' | 'staf'
@@ -111,7 +117,7 @@ export default function App() {
     new URLSearchParams(window.location.search).get('form') === 'permohonan';
 
   // Form Buat Surat state
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLocalTodayDate();
   const [kodeJenis, setKodeJenis] = useState('SPm');
   const [tanggalSurat, setTanggalSurat] = useState(todayStr);
   const [perihal, setPerihal] = useState('');
@@ -178,21 +184,35 @@ export default function App() {
     const client = getSupabaseClient();
     if (client) {
       try {
+        const fetchAllSuratRows = async () => {
+          const pageSize = 1000;
+          const allRows = [];
+          for (let page = 0; page < 10; page += 1) {
+            const from = page * pageSize;
+            const { data, error } = await client
+              .from('surat_keluar')
+              .select('*')
+              .order('tahun', { ascending: false })
+              .order('nomor_urut', { ascending: false })
+              .range(from, from + pageSize - 1);
+            if (error) throw error;
+            if (!data?.length) break;
+            allRows.push(...data);
+            if (data.length < pageSize) break;
+          }
+          return allRows;
+        };
+
         const [
           { data: jData, error: jErr },
-          { data: sData, error: sErr },
+          sData,
           { data: pData, error: pErr },
         ] = await Promise.all([
           client.from('jenis_surat').select('*').order('created_at', { ascending: true }),
-          client
-            .from('surat_keluar')
-            .select('*')
-            .order('tahun', { ascending: false })
-            .order('nomor_urut', { ascending: false }),
+          fetchAllSuratRows(),
           client.from('profil_staf').select('*').order('created_at', { ascending: true }),
         ]);
         if (jErr) throw jErr;
-        if (sErr) throw sErr;
         if (pErr) throw pErr;
         setJenisList(jData || []);
         setSuratList(sData || []);
@@ -296,6 +316,12 @@ export default function App() {
     }
   }, [isAdminUser, activeTab]);
 
+  useEffect(() => {
+    if (isAdminUser && hasSupabaseConfig) {
+      fetchPermohonan();
+    }
+  }, [isAdminUser, hasSupabaseConfig]);
+
   // Handle login for registered accounts only.
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
@@ -346,6 +372,19 @@ export default function App() {
 
   const handlePublicRequestSubmit = async (e) => {
     e.preventDefault();
+    if (publicRequest.website.trim()) {
+      setPublicRequestSubmitted(true);
+      setPublicRequest(EMPTY_PUBLIC_REQUEST);
+      return;
+    }
+
+    const lastSent = Number(sessionStorage.getItem(PUBLIC_REQUEST_COOLDOWN_KEY) || 0);
+    const remainingSec = Math.ceil((PUBLIC_REQUEST_COOLDOWN_MS - (Date.now() - lastSent)) / 1000);
+    if (lastSent > 0 && remainingSec > 0) {
+      showToast(`Tunggu ${remainingSec} detik sebelum mengirim permohonan lagi.`, 'error');
+      return;
+    }
+
     const client = getSupabaseClient();
     if (!client) {
       showToast('Form belum terhubung ke Supabase.', 'error');
@@ -369,6 +408,7 @@ export default function App() {
     try {
       const { error } = await client.from('permohonan_surat').insert(payload);
       if (error) throw error;
+      sessionStorage.setItem(PUBLIC_REQUEST_COOLDOWN_KEY, String(Date.now()));
       setPublicRequestSubmitted(true);
       setPublicRequest(EMPTY_PUBLIC_REQUEST);
     } catch (err) {
@@ -645,9 +685,8 @@ export default function App() {
       const { extractVariablesFromDocx } = await import('./utils/docxEngine');
       const detectedVars = extractVariablesFromDocx(arrayBuffer);
 
-      setLocalTemplateBinary(jenisObj.kode, arrayBuffer);
-
-      let templatePath = `templates/Template_${jenisObj.kode}_${Date.now()}.docx`;
+      const oldTemplatePath = jenisObj.template_path;
+      const templatePath = `templates/Template_${jenisObj.kode}_${Date.now()}.docx`;
       const client = getSupabaseClient();
 
       if (client) {
@@ -663,7 +702,18 @@ export default function App() {
             variabel_template: detectedVars,
           })
           .eq('id', jenisObj.id);
-        if (dbErr) throw dbErr;
+        if (dbErr) {
+          await client.storage.from('surat').remove([templatePath]);
+          throw dbErr;
+        }
+
+        if (
+          oldTemplatePath &&
+          !oldTemplatePath.startsWith('sample:') &&
+          oldTemplatePath !== templatePath
+        ) {
+          await client.storage.from('surat').remove([oldTemplatePath]);
+        }
       } else {
         const list = loadLocalJenis().map((item) =>
           item.id === jenisObj.id
@@ -673,6 +723,7 @@ export default function App() {
         saveLocalJenis(list);
       }
 
+      setLocalTemplateBinary(jenisObj.kode, arrayBuffer);
       await fetchAllData();
       showToast(
         `Template ${file.name} berhasil dipasang! Terdeteksi ${detectedVars.length} variabel tambahan: ${
@@ -947,6 +998,18 @@ export default function App() {
               </div>
             ) : (
               <form onSubmit={handlePublicRequestSubmit} className="space-y-5">
+                <input
+                  type="text"
+                  name="website"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  aria-hidden="true"
+                  value={publicRequest.website}
+                  onChange={(e) =>
+                    setPublicRequest((current) => ({ ...current, website: e.target.value }))
+                  }
+                  className="hidden"
+                />
                 <div>
                   <label htmlFor="request-name" className="mb-1.5 block text-sm font-semibold text-slate-900">
                     Nama Lengkap <span aria-hidden="true" className="text-red-600">*</span>
@@ -2275,7 +2338,7 @@ export default function App() {
                         <dt className="text-xs font-medium text-slate-500">WhatsApp</dt>
                         <dd className="mt-1">
                           <a
-                            href={`https://wa.me/${request.nomor_whatsapp.replace(/\D/g, '')}`}
+                            href={`https://wa.me/${normalizeWhatsappNumber(request.nomor_whatsapp)}`}
                             target="_blank"
                             rel="noreferrer"
                             className="font-medium text-sky-700 underline decoration-sky-300 underline-offset-2 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"

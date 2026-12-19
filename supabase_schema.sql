@@ -112,6 +112,46 @@ CREATE TABLE IF NOT EXISTS public.permohonan_surat (
     )
 );
 
+-- shortcut: DB burst cap + duplicate guard; upgrade to Cloudflare Turnstile / Edge Function IP rate-limit if targeted spam occurs.
+CREATE OR REPLACE FUNCTION public.guard_permohonan_rate_limit()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_recent_total INT;
+    v_recent_dup INT;
+BEGIN
+    SELECT COUNT(*) INTO v_recent_total
+    FROM public.permohonan_surat
+    WHERE created_at >= now() - INTERVAL '10 minutes';
+
+    IF v_recent_total >= 30 THEN
+        RAISE EXCEPTION 'Terlalu banyak permohonan dalam waktu singkat. Coba lagi beberapa menit lagi.';
+    END IF;
+
+    SELECT COUNT(*) INTO v_recent_dup
+    FROM public.permohonan_surat
+    WHERE created_at >= now() - INTERVAL '10 minutes'
+      AND regexp_replace(nomor_whatsapp, '\D', '', 'g') = regexp_replace(NEW.nomor_whatsapp, '\D', '', 'g')
+      AND jenis_surat = NEW.jenis_surat
+      AND tanggal_dibutuhkan = NEW.tanggal_dibutuhkan;
+
+    IF v_recent_dup > 0 THEN
+        RAISE EXCEPTION 'Permohonan serupa sudah terkirim baru saja. Tunggu beberapa menit sebelum mengirim ulang.';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_before_insert_permohonan_rate_limit ON public.permohonan_surat;
+CREATE TRIGGER trg_before_insert_permohonan_rate_limit
+BEFORE INSERT ON public.permohonan_surat
+FOR EACH ROW
+EXECUTE FUNCTION public.guard_permohonan_rate_limit();
+
 -- 5. FUNGSI KONVERSI ANGKA KE ROMAWI (1 - 12)
 CREATE OR REPLACE FUNCTION public.bulan_ke_romawi(bulan INT)
 RETURNS VARCHAR
